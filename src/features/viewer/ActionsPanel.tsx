@@ -21,6 +21,8 @@ import {
   Wand2,
   FlipHorizontal2,
   XCircle,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { db, type ImageRecord, type Project } from '../../db/schema';
 import { approveImage } from '../../agent/verify';
@@ -87,47 +89,63 @@ export function ActionsPanel(props: Props) {
   const i2iCaps = useLiveQuery(async () => (await resolveSlot(project, 'img2img'))?.backend.capabilities, [project]);
   const upTarget = useLiveQuery(() => resolveSlot(project, 'upscale'), [project]);
   const [height, setHeight] = useState(250);
+  // closed unless the user opened it before
+  const [open, setOpen] = useState(() => localStorage.getItem('viewerPanel') === '1');
+  const toggle = () => {
+    setOpen(!open);
+    localStorage.setItem('viewerPanel', open ? '0' : '1');
+  };
+  // a tool picked for the user (sprite mode opens Remove background) must be visible
+  useEffect(() => {
+    if (tab !== 'info') setOpen(true);
+  }, [tab]);
 
   return (
-    <div className="flex shrink-0 flex-col border-t border-line bg-panel sm:flex-row" style={{ height }}>
-      <nav className="flex shrink-0 gap-0.5 overflow-x-auto border-b border-line p-1.5 sm:w-44 sm:flex-col sm:min-h-0 sm:overflow-x-hidden sm:overflow-y-auto sm:border-r sm:border-b-0">
-        {TABS.map((t) => {
-          // Edit / img2img / Upscale stay clickable: each tab has its own model picker
-          const disabled = false;
-          return (
-            <button
-              key={t.id}
-              disabled={!!disabled}
-              onClick={() => setTab(t.id)}
-              title={disabled ? 'Not supported by the current image backend' : undefined}
-              className={`flex shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs whitespace-nowrap transition disabled:opacity-30 ${
-                tab === t.id ? 'bg-accent/20 text-white' : 'text-zinc-400 hover:bg-zinc-800 hover:text-white'
-              }`}
-            >
-              {t.icon} {t.label}
-            </button>
-          );
-        })}
-        <div className="hidden flex-1 sm:block" />
-        <button
-          className="flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[10px] whitespace-nowrap text-zinc-600 hover:text-zinc-300"
-          onClick={() => setHeight((h) => (h > 300 ? 250 : 380))}
-        >
-          {height > 300 ? 'Smaller panel' : 'Larger panel'}
-        </button>
-      </nav>
-      <div className="min-w-0 flex-1 overflow-y-auto p-3">
-        {tab === 'info' && <InfoTab {...props} caps={caps} />}
-        {tab === 'edit' && <EditTab {...props} caps={editCaps} />}
-        {tab === 'img2img' && <Img2ImgTab {...props} caps={i2iCaps} />}
-        {tab === 'crop' && <CropTab project={project} image={props.image} />}
-        {tab === 'animate' && <AnimateTab project={project} image={props.image} />}
-        {tab === 'cutout' && <CutoutTab project={project} image={props.image} />}
-        {tab === 'character' && <CharacterTab {...props} caps={caps} />}
-        {tab === 'style' && <StyleTab {...props} caps={caps} />}
-        {tab === 'pose' && <PoseTab {...props} caps={caps} />}
-        {tab === 'describe' && <DescribeTab {...props} caps={caps} />}
-        {tab === 'upscale' && <UpscaleTab {...props} caps={caps} canUpscale={!!upTarget} />}
+    <div className="shrink-0 border-t border-line bg-panel">
+      <button className="flex w-full items-center gap-1 px-3 py-1.5 text-[11px] text-muted hover:text-zinc-200" onClick={toggle} aria-expanded={open}>
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />} Image tools
+      </button>
+      {/* only hidden when collapsed, so what was typed or set in a tool stays */}
+      <div className={`flex-col border-t border-line sm:flex-row ${open ? 'flex' : 'hidden'}`} style={{ height }}>
+        <nav className="flex shrink-0 gap-0.5 overflow-x-auto border-b border-line p-1.5 sm:w-44 sm:flex-col sm:min-h-0 sm:overflow-x-hidden sm:overflow-y-auto sm:border-r sm:border-b-0">
+          {TABS.map((t) => {
+            // Edit / img2img / Upscale stay clickable: each tab has its own model picker
+            const disabled = false;
+            return (
+              <button
+                key={t.id}
+                disabled={!!disabled}
+                onClick={() => setTab(t.id)}
+                title={disabled ? 'Not supported by the current image backend' : undefined}
+                className={`flex shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs whitespace-nowrap transition disabled:opacity-30 ${
+                  tab === t.id ? 'bg-accent/20 text-white' : 'text-zinc-400 hover:bg-zinc-800 hover:text-white'
+                }`}
+              >
+                {t.icon} {t.label}
+              </button>
+            );
+          })}
+          <div className="hidden flex-1 sm:block" />
+          <button
+            className="flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[10px] whitespace-nowrap text-zinc-600 hover:text-zinc-300"
+            onClick={() => setHeight((h) => (h > 300 ? 250 : 380))}
+          >
+            {height > 300 ? 'Smaller panel' : 'Larger panel'}
+          </button>
+        </nav>
+        <div className="min-w-0 flex-1 overflow-y-auto p-3">
+          {tab === 'info' && <InfoTab {...props} caps={caps} />}
+          {tab === 'edit' && <EditTab {...props} caps={editCaps} />}
+          {tab === 'img2img' && <Img2ImgTab {...props} caps={i2iCaps} />}
+          {tab === 'crop' && <CropTab project={project} image={props.image} />}
+          {tab === 'animate' && <AnimateTab project={project} image={props.image} />}
+          {tab === 'cutout' && <CutoutTab project={project} image={props.image} />}
+          {tab === 'character' && <CharacterTab {...props} caps={caps} />}
+          {tab === 'style' && <StyleTab {...props} caps={caps} />}
+          {tab === 'pose' && <PoseTab {...props} caps={caps} />}
+          {tab === 'describe' && <DescribeTab {...props} caps={caps} />}
+          {tab === 'upscale' && <UpscaleTab {...props} caps={caps} canUpscale={!!upTarget} />}
+        </div>
       </div>
     </div>
   );
