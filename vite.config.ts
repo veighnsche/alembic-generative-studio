@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import { handleProxy } from './server/proxyCore';
 import { handleSync, memoryStore } from './server/syncCore';
+import { handleWsUpgrade } from './server/wsRelay';
 
 /**
  * Where the local server (start.bat) relays sync handshakes. Default: the public deployment, so a local copy
@@ -88,8 +89,14 @@ function studioProxy(): Plugin {
   };
   return {
     name: 'studio-proxy',
-    configureServer: (s) => void s.middlewares.use(mw),
-    configurePreviewServer: (s) => void s.middlewares.use(mw),
+    configureServer: (s) => {
+      s.middlewares.use(mw);
+      s.httpServer?.on('upgrade', handleWsUpgrade);
+    },
+    configurePreviewServer: (s) => {
+      s.middlewares.use(mw);
+      s.httpServer.on('upgrade', handleWsUpgrade);
+    },
   };
 }
 

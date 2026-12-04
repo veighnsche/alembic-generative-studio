@@ -252,7 +252,7 @@ The **Free** group in "Add provider" lists services you can use without paying. 
 
 Many providers don't accept requests made directly from a web page. For those, turn on **Route through proxy** in the provider's settings. Requests then go through this app's own small pass-through server, which forwards them and stores nothing:
 
-- **Running locally (`start.bat`):** the local Vite server handles `/api/proxy`. It can also reach local servers, so with the proxy on, Ollama, A1111 and ComfyUI work **without** any CORS flags.
+- **Running locally (`start.bat`):** the local Vite server handles `/api/proxy`. It can also reach local servers, so with the proxy on, Ollama, A1111 and ComfyUI work **without** any CORS flags (ComfyUI's progress WebSocket is relayed too).
 - **On Vercel:** `api/proxy.ts` is an Edge Function that does the same, but it refuses private/local addresses.
 
 Your API key passes through the proxy server you run, either your machine or your own Vercel deployment. New providers that aren't known to allow browser requests start with the proxy turned on.

@@ -1,4 +1,5 @@
 import type { Connection } from '../../db/schema';
+import { asset } from '../../lib/base';
 import { apiFetch, apiJson, sleep, trimUrl, via } from '../../lib/http';
 import { uid } from '../../lib/id';
 import { imageSize, toPng } from '../../lib/image';
@@ -34,6 +35,12 @@ export class ComfyBackend implements ImageBackend {
   }
   private u(path: string) {
     return via(this.conn, this.base + path);
+  }
+  /** Progress socket. With the proxy on, a local copy relays it too (server/wsRelay.ts); hosted copies have no relay. */
+  private wsUrl() {
+    const direct = this.base.replace(/^http/, 'ws') + `/ws?clientId=${this.clientId}`;
+    if (!this.conn.useProxy || !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) return direct;
+    return `${location.origin.replace(/^http/, 'ws')}${asset('api/proxy-ws')}?url=${encodeURIComponent(direct)}`;
   }
   private headers(json = true): Record<string, string> {
     const h: Record<string, string> = json ? { 'Content-Type': 'application/json' } : {};
@@ -129,8 +136,7 @@ export class ComfyBackend implements ImageBackend {
     // optional websocket for progress
     let ws: WebSocket | undefined;
     try {
-      const wsUrl = this.base.replace(/^http/, 'ws') + `/ws?clientId=${this.clientId}`;
-      ws = new WebSocket(wsUrl);
+      ws = new WebSocket(this.wsUrl());
       ws.onmessage = (ev) => {
         if (typeof ev.data !== 'string') return;
         try {
