@@ -1,9 +1,9 @@
 /** Aspect ratios offered to the assistant and in the settings. */
 export const ASPECT_RATIOS = ['1:1', '4:3', '3:4', '3:2', '2:3', '16:9', '9:16', '4:5', '5:4', '21:9', '9:21'] as const;
-/** Resolution tiers: 256², 512², then ~1, 4, 9 and 16 megapixels (1024², 2048², 3072², 4096² equivalents). */
-export const RESOLUTIONS = ['0.25k', '0.5k', '1k', '2k', '3k', '4k'] as const;
-/** The tiers as edge multiples of 1024. */
-export const TIERS = [0.25, 0.5, 1, 2, 3, 4] as const;
+/** Resolution tiers as edge multiples of 1024: from 256² up to ~16 megapixels (4096² equivalent). */
+export const TIERS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4] as const;
+/** The same tiers as the assistant names them. */
+export const RESOLUTIONS = TIERS.map((t) => `${t}k`);
 /** Below this edge length many providers can't follow the size and return their smallest one instead. */
 export const SMALL_EDGE = 1000;
 
@@ -97,7 +97,7 @@ export function describeSize(width: number, height: number): string {
     }
   }
   const k = Math.sqrt(width * height) / 1024;
-  return `${width}×${height} (${ratio}, ~${k >= 0.95 ? Math.round(k * 2) / 2 : Math.round(k * 10) / 10}k)`;
+  return `${width}×${height} (${ratio}, ~${k >= 0.95 ? Math.round(k * 4) / 4 : Math.round(k * 10) / 10}k)`;
 }
 
 function gcd(a: number, b: number): number {

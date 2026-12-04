@@ -121,28 +121,22 @@ export function GenSettings({ project, onClose }: { project: Project; onClose: (
               </label>
             </div>
           ) : (
-            <>
-              <div>
-                <span className="label">Resolution</span>
-                <div className="flex flex-wrap gap-1">
-                  {TIERS.map((t) => (
-                    <Chip
-                      key={t}
-                      active={cur.tier === t}
-                      onClick={() => set(sizeFor(cur.aspect, t * 1024))}
-                      title={t < 1 ? `≈ ${t * 1024}×${t * 1024} (icons, thumbnails)` : `≈ ${t * t} megapixel${t > 1 ? 's' : ''}`}
-                    >
-                      {t}k
-                    </Chip>
-                  ))}
-                </div>
-              </div>
-              <div className="pb-1 font-mono text-xs text-muted">
-                {d.width}×{d.height}
-              </div>
-            </>
+            <div className="min-w-0 flex-1">
+              <Field label={`Resolution: ${cur.tier}k · ${d.width}×${d.height}`}>
+                <input
+                  type="range"
+                  min={0}
+                  max={TIERS.length - 1}
+                  step={1}
+                  value={TIERS.findIndex((t) => t === cur.tier)}
+                  aria-valuetext={`${cur.tier}k`}
+                  onChange={(e) => set(sizeFor(cur.aspect, TIERS[+e.target.value] * 1024))}
+                  className="w-full accent-violet-500"
+                />
+              </Field>
+            </div>
           )}
-          <div className="flex-1" />
+          {custom && <div className="flex-1" />}
           <Field label="Images">
             <select className="input w-16 py-1" value={d.count} onChange={(e) => set({ count: +e.target.value })}>
               {[1, 2, 3, 4, 5, 6, 7, 8].map((k) => (
