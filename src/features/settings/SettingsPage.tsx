@@ -8,6 +8,7 @@ import { presetById } from '../../providers/presets';
 import { forgetModelLists } from '../../providers/models';
 import { checkProxy } from '../../lib/http';
 import { ConnectionDialog } from './ConnectionDialog';
+import { AssistantPromptSection } from './AssistantPrompt';
 import { BackupSection, OutputSection } from './OutputAndBackup';
 import { BASE } from '../../lib/base';
 import { BackLink } from '../../components/BackLink';
@@ -92,6 +93,7 @@ export function SettingsPage() {
           </div>
         </section>
 
+        <AssistantPromptSection />
         <OutputSection />
         <BackupSection />
 

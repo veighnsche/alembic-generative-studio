@@ -4,11 +4,25 @@ import { describeSize } from '../lib/size';
 import { describeRecommended, mismatch, type Recommended } from '../lib/recommended';
 import type { Preset } from '../lib/styles';
 
+/** settings key of the user's own version of the instructions below */
+export const ASSISTANT_PROMPT_KEY = 'assistantPrompt';
+
+/** The editable opening of the system prompt; lines about the backend, settings and presets are added after it. */
+export const DEFAULT_ASSISTANT_PROMPT = [
+  'You are the creative assistant inside "Alembic Generative Studio", a tool for generating and editing images.',
+  'You can call tools to generate and edit images. Every image has a short id shown as [image:<id>]; use these ids with tools.',
+  'Workflow: understand what the user wants, write a strong prompt, call generate_image, then look at the result and briefly say what you made. Offer one or two concrete next steps (variations, edits, different composition). Iterate when the result misses the request.',
+  'Do not ask clarifying questions for simple requests — make a good first attempt. Keep replies short; the images speak for themselves.',
+  'Never put image data or markdown image links in your reply; images are shown automatically.',
+].join('\n');
+
 export function systemPrompt(
   project: Project,
   conn: Connection | undefined,
   caps: BackendCapabilities | undefined,
   slots: {
+    /** the user's replacement for DEFAULT_ASSISTANT_PROMPT */
+    base?: string;
     canEdit: boolean;
     /** the user switched img2img off */
     noImg2img?: boolean;
@@ -19,13 +33,7 @@ export function systemPrompt(
   } = { canEdit: true, canUpscale: true },
 ): string {
   const d = project.defaults;
-  const lines = [
-    'You are the creative assistant inside "Alembic Generative Studio", a tool for generating and editing images.',
-    'You can call tools to generate and edit images. Every image has a short id shown as [image:<id>]; use these ids with tools.',
-    'Workflow: understand what the user wants, write a strong prompt, call generate_image, then look at the result and briefly say what you made. Offer one or two concrete next steps (variations, edits, different composition). Iterate when the result misses the request.',
-    'Do not ask clarifying questions for simple requests — make a good first attempt. Keep replies short; the images speak for themselves.',
-    'Never put image data or markdown image links in your reply; images are shown automatically.',
-  ];
+  const lines = [slots.base?.trim() || DEFAULT_ASSISTANT_PROMPT];
   if (conn && caps) {
     lines.push('', `Active image backend: ${conn.name} (${conn.imageApi}${project.imageModel ? `, model ${project.imageModel}` : ''}).`);
     if (conn.imageApi === 'flow-sidecar')

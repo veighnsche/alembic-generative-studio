@@ -1,5 +1,5 @@
 import { db, maxRetries, type GenDefaults, type ImageRecord, type Message, type Project, type ToolResult } from '../db/schema';
-import { addMessage, updateProject } from '../db/repo';
+import { getSetting, addMessage, updateProject } from '../db/repo';
 import { describeSize, parseAspect, parseResolution, sizeFor } from '../lib/size';
 import { errMsg } from '../lib/http';
 import { getLLM } from '../providers/llm';
@@ -12,7 +12,7 @@ import { imageDataUrl } from './vision';
 import { editChecked, generateChecked } from './verify';
 import { generateFromReference } from './reference';
 import { listModelsTool, requestModelChange } from './modelTools';
-import { systemPrompt } from './prompts';
+import { ASSISTANT_PROMPT_KEY, systemPrompt } from './prompts';
 import { activePresets, listPresets } from '../lib/styles';
 import { buildTools } from './tools';
 import { recommendedFor } from '../lib/recommended';
@@ -336,10 +336,11 @@ export async function runAgent(projectId: string, text: string, imageIds: string
       const rec = caps?.steps ? await recommendedFor(project).catch(() => undefined) : undefined;
       const act = await activePresets(project);
       const presets = { ...act, saved: (await listPresets('character')).filter((c) => !act.characters.some((a) => a.id === c.id)) };
+      const base = await getSetting<string>(ASSISTANT_PROMPT_KEY);
       try {
         res = await llm.chat({
           model,
-          system: systemPrompt(project, imgConn, caps, { canEdit: !!editTarget?.backend.capabilities.img2img, noImg2img, canUpscale, rec, presets }),
+          system: systemPrompt(project, imgConn, caps, { base, canEdit: !!editTarget?.backend.capabilities.img2img, noImg2img, canUpscale, rec, presets }),
           messages: history,
           tools: caps ? buildTools(noImg2img ? { ...caps, denoise: false } : caps, { edit: editTarget?.backend.capabilities, canUpscale }) : undefined,
           signal: ctrl.signal,
