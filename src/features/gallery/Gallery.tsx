@@ -63,6 +63,14 @@ export function Gallery({ project }: { project: Project }) {
     toast(`Deleted ${ids.length} image${ids.length === 1 ? '' : 's'}`, 'success');
   };
 
+  /** every image of the project, whatever the filter shows */
+  const clearGallery = async () => {
+    const ids = await db.images.where('projectId').equals(project.id).primaryKeys();
+    if (!ids.length) return;
+    if (!(await askConfirm(`Delete all ${ids.length} image${ids.length === 1 ? '' : 's'} in this project, including favourites and uploads? Copies in your output folder are deleted too. The chat stays. This cannot be undone.`, 'Clear gallery'))) return;
+    await deleteImages(ids);
+  };
+
   const upload = async (files: Iterable<File>) => {
     for (const f of files) {
       if (!f.type.startsWith('image/')) continue;
@@ -130,6 +138,9 @@ export function Gallery({ project }: { project: Project }) {
             </button>
             <button className="btn" onClick={() => fileRef.current?.click()}>
               <Upload size={14} /> <span className="hidden sm:inline">Upload</span>
+            </button>
+            <button className="btn-ghost text-red-400" onClick={() => void clearGallery()} disabled={!images?.length} title="Clear gallery: delete all images of this project">
+              <Trash2 size={14} /> <span className="hidden sm:inline">Clear</span>
             </button>
           </>
         )}
