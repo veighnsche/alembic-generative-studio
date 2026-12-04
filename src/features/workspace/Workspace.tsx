@@ -86,11 +86,12 @@ export function Workspace() {
       </div>
     );
 
+  // the project bar sits above the chat only, so the images get the full height
   return (
     <div className="flex h-full flex-col">
-      <ProjectBar project={project} />
       <div className="flex min-h-0 flex-1">
         <div style={{ width: chatW }} className="flex min-w-0 shrink-0 flex-col border-r border-line bg-panel">
+          <ProjectBar project={project} />
           <ChatPanel project={project} />
         </div>
         <div
