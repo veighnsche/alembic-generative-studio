@@ -270,7 +270,7 @@ When the app is hosted on https (Vercel), you can still reach `http://localhost`
 
 ### ComfyUI workflows
 
-ComfyUI ships with built-in workflows (checkpoint → KSampler) for txt2img, img2img, inpaint and upscale. You can replace any of them in the connection's advanced settings with your own **API-format** workflow (export it with "Save (API format)"). Put placeholders in string values, for example `"seed": "{{seed}}"`. The available placeholders are `prompt negative seed width height steps cfg sampler scheduler model count denoise image mask scale`.
+ComfyUI ships with built-in workflows (checkpoint → KSampler) for txt2img, img2img, inpaint and upscale. You can replace any of them in the connection's advanced settings with your own **API-format** workflow (export it with "Save (API format)"). Put placeholders in string values, for example `"seed": "{{seed}}"`. The available placeholders are `prompt negative seed width height steps cfg sampler scheduler model count denoise image mask scale`. If your workflow has the model name written into it, pick **(model set in workflow)** in the model list.
 
 ## How it works
 

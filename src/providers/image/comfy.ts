@@ -5,6 +5,9 @@ import { imageSize, toPng } from '../../lib/image';
 import type { BackendCapabilities, GenContext, GenImage, GenParams, ImageBackend, Img2ImgParams, UpscaleOptions } from './types';
 import { fillWorkflow, IMG2IMG, INPAINT, TXT2IMG, UPSCALE_MODEL, UPSCALE_SIMPLE, type Workflow } from './comfyWorkflows';
 
+/** Model list entry for custom workflows that have the model written into their JSON. */
+const WORKFLOW_MODEL = '(model set in workflow)';
+
 /**
  * ComfyUI via its HTTP API. Uses built-in default workflows (checkpoint + KSampler)
  * unless the connection has custom API-format workflows in extra.workflows.{txt2img,img2img,inpaint,upscale}.
@@ -58,9 +61,24 @@ export class ComfyBackend implements ImageBackend {
     return j[node]?.input?.required ?? {};
   }
 
+  private custom(kind: 'txt2img' | 'img2img' | 'inpaint') {
+    return this.conn.extra?.workflows?.[kind];
+  }
+
+  /** Checkpoints, plus "model set in workflow" when the connection has its own workflows (which may load the model themselves). */
   async listModels(): Promise<string[]> {
     const req = await this.objectInfo('CheckpointLoaderSimple');
-    return req.ckpt_name?.[0] ?? [];
+    const checkpoints: string[] = req.ckpt_name?.[0] ?? [];
+    return this.custom('txt2img') || this.custom('img2img') || this.custom('inpaint') ? [WORKFLOW_MODEL, ...checkpoints] : checkpoints;
+  }
+
+  /** "Model set in workflow" only works with a custom workflow that names its model itself. */
+  private modelWorkflow(kind: 'txt2img' | 'img2img' | 'inpaint', model: string): Workflow {
+    const wf = this.workflow(kind);
+    if (model === WORKFLOW_MODEL && (!this.custom(kind) || JSON.stringify(wf).includes('{{model}}'))) {
+      throw new Error(`"${WORKFLOW_MODEL}" needs a custom ${kind} workflow with the model name written in it (connection's advanced settings). Otherwise pick a checkpoint.`);
+    }
+    return wf;
   }
 
   async listSamplers(): Promise<string[]> {
@@ -172,7 +190,7 @@ export class ComfyBackend implements ImageBackend {
 
   async txt2img(p: GenParams, ctx?: GenContext): Promise<GenImage[]> {
     const { seed, vars } = await this.vars(p);
-    const blobs = await this.execute(fillWorkflow(this.workflow('txt2img'), vars), ctx);
+    const blobs = await this.execute(fillWorkflow(this.modelWorkflow('txt2img', vars.model), vars), ctx);
     return blobs.map((blob, i) => ({ blob, seed: seed + i }));
   }
 
@@ -188,7 +206,7 @@ export class ComfyBackend implements ImageBackend {
       vars.mask = await this.upload(await toPng(p.mask, size.width, size.height), `studio-mask-${uid()}.png`);
       kind = 'inpaint';
     }
-    const blobs = await this.execute(fillWorkflow(this.workflow(kind), vars), ctx);
+    const blobs = await this.execute(fillWorkflow(this.modelWorkflow(kind, vars.model), vars), ctx);
     return blobs.map((blob, i) => ({ blob, seed: seed + i }));
   }
 

@@ -8,7 +8,7 @@ import { getLLM } from './llm';
 export type ModelKind = 'chat' | 'image';
 
 /** bump when the stored model info format changes, so old caches are refetched */
-const CACHE_VERSION = 5; // 5: NVIDIA drops catalog models it does not host
+const CACHE_VERSION = 7; // 7: ComfyUI also lists "model set in workflow"
 /** cached model lists are refreshed after this long (the old list is kept if the refresh fails) */
 const MAX_AGE = 24 * 60 * 60 * 1000;
 
