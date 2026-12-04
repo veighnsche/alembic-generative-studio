@@ -15,6 +15,9 @@ const sizeProps = {
   },
 };
 
+/** what is left when the user limits the assistant's tools */
+export const MINIMAL_TOOLS = ['generate_image', 'view_image'];
+
 export function buildTools(caps: BackendCapabilities, slots: { edit?: BackendCapabilities; canUpscale: boolean }): ToolDef[] {
   const tools: ToolDef[] = [
     {

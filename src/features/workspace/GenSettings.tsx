@@ -204,7 +204,16 @@ export function GenSettings({ project, onClose }: { project: Project; onClose: (
             tools still work.
           </p>
         </div>
-        {(!caps || caps.denoise) && !d.noImg2img && (
+        <div className="rounded-lg border border-line p-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={d.minimalTools ?? false} onChange={(e) => set({ minimalTools: e.target.checked })} />
+            Assistant only generates and views
+          </label>
+          <p className="mt-1 text-[11px] leading-snug text-muted">
+            The chat assistant gets just generate_image and view_image: no batches, edits, upscaling, setting changes or model switching.
+          </p>
+        </div>
+        {(!caps || caps.denoise) && !d.noImg2img && !d.minimalTools && (
           <Field label={`Default img2img strength: ${d.denoise.toFixed(2)}`}>
             <input type="range" min={0.05} max={1} step={0.05} value={d.denoise} onChange={(e) => set({ denoise: +e.target.value })} className="w-full accent-violet-500" />
           </Field>

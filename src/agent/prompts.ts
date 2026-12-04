@@ -26,6 +26,8 @@ export function systemPrompt(
     canEdit: boolean;
     /** the user switched img2img off */
     noImg2img?: boolean;
+    /** only generate_image and view_image are offered */
+    minimalTools?: boolean;
     canUpscale: boolean;
     rec?: Recommended & { model: string };
     /** switched-on presets, and the saved characters that are not switched on */
@@ -87,7 +89,7 @@ export function systemPrompt(
     lines.push(
       `Current project settings: ${describeSize(d.width, d.height)}, ${d.count} image(s) per request${caps.steps ? `, ${d.steps} steps, CFG ${d.cfg}` : ''}${d.negative && caps.negative ? `, default negative "${d.negative}"` : ''}.`,
       'Sizes: when the user asks for an aspect ratio, orientation or resolution for an image ("3:4", "portrait", "widescreen", "in 2k"), pass aspect_ratio / resolution to generate_image for that request. ' +
-        'When they want it to stick ("from now on", "always", "make that the default"), call update_settings. Otherwise keep the project settings. ' +
+        (slots.minimalTools ? '' : 'When they want it to stick ("from now on", "always", "make that the default"), call update_settings. Otherwise keep the project settings. ') +
         (d.customSize ? `The user set this exact size by hand: keep it and do not pass aspect_ratio / resolution unless they ask for another size. ` : '') +
         'The tool result states the size actually produced (some backends only support certain sizes) — mention it if it differs from what was asked.',
     );
@@ -96,11 +98,16 @@ export function systemPrompt(
       const m = mismatch(r, d);
       lines.push(
         `Sampling settings: ${r.model} is meant to run with ${describeRecommended(r)} (${r.exact ? `published by ${r.source}` : r.source}).` +
-          (m.any ? ` The project is set to CFG ${d.cfg} and ${d.steps} steps, which is outside that: pass steps/cfg close to the recommended values on generate_image, and tell the user (they can fix the default with update_settings).` : '') +
+          (m.any ? ` The project is set to CFG ${d.cfg} and ${d.steps} steps, which is outside that: pass steps/cfg close to the recommended values on generate_image, and tell the user (they can fix the default${slots.minimalTools ? ' in the generation settings' : ' with update_settings'}).` : '') +
           ' Wrong CFG or steps make images mangled, burnt, over-saturated, noisy or mushy. The automatic retries already switch to the recommended values when that happens; if it is still mangled afterwards, tell the user instead of generating again.',
       );
     }
-    if (slots.noImg2img)
+    if (slots.minimalTools)
+      lines.push(
+        'Your only tools are generate_image and view_image. You cannot edit or upscale images, change settings or switch models. ' +
+          'When the user asks for a change to an earlier image, write a complete new prompt that includes the change and generate a new image.',
+      );
+    else if (slots.noImg2img)
       lines.push(
         'The user switched image editing (img2img) OFF: there is no edit_image tool. Create every image from scratch with generate_image or generate_batch. ' +
           'When the user asks for a change to an earlier image, write a complete new prompt that includes the change and generate a new image. Never ask to set up or switch an edit model.',
@@ -111,12 +118,12 @@ export function systemPrompt(
           'When the user wants a change to an existing image: call list_models with purpose "edit", pick the most suitable model (prefer favourites, a similar style to the current model, and a reasonable price), then call request_model_change for the "edit" slot. ' +
           'The user approves or declines with a click. If approved, edit_image becomes available on your next step — continue the edit. If declined (or nothing fits), offer to regenerate from scratch instead.',
       );
-    if (!slots.canUpscale)
+    if (!slots.canUpscale && !slots.minimalTools)
       lines.push('Upscaling is not set up. If the user wants an upscale, use list_models with purpose "upscale" and request_model_change for the "upscale" slot, same as above.');
-    lines.push(
+    if (!slots.minimalTools) lines.push(
       'Model switching: never change models silently — always go through list_models + request_model_change (the user must approve). Also use them when the user asks for a different, cheaper or better model.',
     );
-    lines.push(
+    if (!slots.minimalTools) lines.push(
       'Lists: when the user gives several characters/items/scenes (or asks for "one of each"), call generate_batch with one item per entry — never cram several subjects into one prompt.',
       'Multiple versions of the SAME prompt: use count on generate_image (one request where the provider supports it).',
     );
@@ -145,7 +152,7 @@ export function systemPrompt(
       '',
       `ACTIVE CHARACTER PRESET${pr.characters.length > 1 ? 'S' : ''} (switched on by the user, authoritative for how ${pr.characters.length > 1 ? 'these characters look' : 'this character looks'}):`,
       ...pr.characters.map((c) => `- ${c.name}: ${c.prompt}`),
-      'The image tools add these descriptions to every new image automatically (generate_image, generate_batch, direct prompts). Do not copy them into your prompts and never contradict them: ' +
+      `The image tools add these descriptions to every new image automatically (${slots.minimalTools ? 'generate_image' : 'generate_image, generate_batch'}, direct prompts). Do not copy them into your prompts and never contradict them: ` +
         'refer to the character by name or as "the character", and write only the scene, action, expression, composition and anything the user explicitly wants different for this image (e.g. another outfit). ' +
         'If the user describes the character differently in chat, the preset wins for everything they did not explicitly ask to change. In character reference mode the reference image decides instead and the presets are not added.',
     );

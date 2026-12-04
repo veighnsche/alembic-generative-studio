@@ -12,6 +12,8 @@ export interface GenDefaults {
   denoise: number;
   /** the chat assistant gets no img2img / edit tool: every image it makes is new */
   noImg2img?: boolean;
+  /** the chat assistant only gets generate_image and view_image */
+  minimalTools?: boolean;
   /** let the chat model look at each generated image and regenerate mismatches */
   verify?: boolean;
   /** max regeneration rounds per request when the check fails (cost guard) */

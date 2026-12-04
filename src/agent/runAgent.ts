@@ -14,7 +14,7 @@ import { generateFromReference } from './reference';
 import { listModelsTool, requestModelChange } from './modelTools';
 import { ASSISTANT_PROMPT_KEY, systemPrompt } from './prompts';
 import { activePresets, listPresets } from '../lib/styles';
-import { buildTools } from './tools';
+import { buildTools, MINIMAL_TOOLS } from './tools';
 import { recommendedFor } from '../lib/recommended';
 
 const MAX_VISION_IMAGES = 6;
@@ -155,6 +155,8 @@ async function execTool(
 ): Promise<ToolResult & { callId: '' }> {
   const base = { callId: '' as const, name };
   // once a generation in this request used up its automatic retries, no new rounds until the user answers
+  // not offered then, but the model may still call one from what it sees earlier in the chat
+  if (project.defaults.minimalTools && !MINIMAL_TOOLS.includes(name)) return { ...base, content: `The tool ${name} is switched off in this project. Use generate_image or view_image.`, isError: true };
   if (turn.limitHit && GENERATING.has(name)) {
     turn.refused = (turn.refused ?? 0) + 1;
     const n = maxRetries(project.defaults);
@@ -331,8 +333,9 @@ export async function runAgent(projectId: string, text: string, imageIds: string
       useUI.getState().setStreaming(asst.id, '');
       let res;
       const noImg2img = !!project.defaults.noImg2img;
-      const editTarget = caps && !noImg2img ? await resolveSlot(project, 'edit') : undefined;
-      const canUpscale = caps ? !!(await resolveSlot(project, 'upscale')) : false;
+      const minimalTools = !!project.defaults.minimalTools;
+      const editTarget = caps && !noImg2img && !minimalTools ? await resolveSlot(project, 'edit') : undefined;
+      const canUpscale = caps && !minimalTools ? !!(await resolveSlot(project, 'upscale')) : false;
       const rec = caps?.steps ? await recommendedFor(project).catch(() => undefined) : undefined;
       const act = await activePresets(project);
       const presets = { ...act, saved: (await listPresets('character')).filter((c) => !act.characters.some((a) => a.id === c.id)) };
@@ -340,9 +343,9 @@ export async function runAgent(projectId: string, text: string, imageIds: string
       try {
         res = await llm.chat({
           model,
-          system: systemPrompt(project, imgConn, caps, { base, canEdit: !!editTarget?.backend.capabilities.img2img, noImg2img, canUpscale, rec, presets }),
+          system: systemPrompt(project, imgConn, caps, { base, minimalTools, canEdit: !!editTarget?.backend.capabilities.img2img, noImg2img, canUpscale, rec, presets }),
           messages: history,
-          tools: caps ? buildTools(noImg2img ? { ...caps, denoise: false } : caps, { edit: editTarget?.backend.capabilities, canUpscale }) : undefined,
+          tools: caps ? buildTools(noImg2img ? { ...caps, denoise: false } : caps, { edit: editTarget?.backend.capabilities, canUpscale }).filter((t) => !minimalTools || MINIMAL_TOOLS.includes(t.name)) : undefined,
           signal: ctrl.signal,
           onText: (d) => {
             streamed += d;
