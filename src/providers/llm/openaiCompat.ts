@@ -4,6 +4,7 @@ import { blobToDataUrl, resizeBlob } from '../../lib/image';
 import { extractModelList, isChatModel } from '../classify';
 import { readSSE } from '../../lib/sse';
 import { uid } from '../../lib/id';
+import { parseLoose, textToolCalls } from './textToolCalls';
 import type { ChatRequest, ChatResponse, LLMMessage, LLMProvider } from './types';
 
 /** OpenAI Chat Completions. Also works for Ollama (/v1), LM Studio, OpenRouter, vLLM, etc. */
@@ -163,10 +164,15 @@ export class OpenAICompatProvider implements LLMProvider {
         try {
           args = c.args ? JSON.parse(c.args) : {};
         } catch {
-          args = { _raw: c.args };
+          args = parseLoose(c.args) ?? { _raw: c.args };
         }
         return { id: c.id || 'call_' + uid(), name: c.name, args };
       });
+    // some local models write the call into the reply instead of returning tool_calls
+    if (!toolCalls.length && req.tools?.length) {
+      const found = textToolCalls(text, req.tools.map((t) => t.name));
+      return { text: found.text, toolCalls: found.calls.map((c) => ({ id: 'call_' + uid(), ...c })) };
+    }
     return { text, toolCalls };
   }
 }
