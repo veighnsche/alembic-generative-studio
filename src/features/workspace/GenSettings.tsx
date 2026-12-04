@@ -216,14 +216,14 @@ export function GenSettings({ project, onClose }: { project: Project; onClose: (
         )}
         <div className="rounded-lg border border-line p-3">
           <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={d.verify ?? true} onChange={(e) => set({ verify: e.target.checked })} />
+            <input type="checkbox" checked={d.verify ?? false} onChange={(e) => set({ verify: e.target.checked })} />
             AI checks every generated image
           </label>
           <p className="mt-1 mb-2 text-[11px] leading-snug text-muted">
             The chat model looks at each result and regenerates images that don’t match the request. Each check is one vision call and each retry is a
             new generation — keep retries low on pay-as-you-go providers.
           </p>
-          {(d.verify ?? true) && (
+          {(d.verify ?? false) && (
             <label className="flex items-center gap-2 text-xs text-muted">
               Max retries per request
               <select className="input w-20 py-1" value={d.maxRetries ?? 2} onChange={(e) => set({ maxRetries: +e.target.value })}>

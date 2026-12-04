@@ -54,7 +54,7 @@ export interface SpriteSettings {
 
 export const DEFAULT_SPRITE: SpriteSettings = { enabled: false, color: '#00ff00', mode: 'auto', vision: false };
 
-export const verifyEnabled = (d: GenDefaults) => d.verify ?? true;
+export const verifyEnabled = (d: GenDefaults) => d.verify ?? false;
 export const maxRetries = (d: GenDefaults) => Math.max(0, Math.min(5, d.maxRetries ?? 2));
 /** Steps / CFG for a model slot: its own values when set, else the shared ones. */
 export const samplingFor = (d: GenDefaults, slot: ImageSlot = 'generate'): { steps: number; cfg: number } =>
@@ -255,6 +255,6 @@ export const DEFAULT_GEN: GenDefaults = {
   negative: '',
   count: 1,
   denoise: 0.55,
-  verify: true,
+  verify: false,
   maxRetries: 2,
 };
