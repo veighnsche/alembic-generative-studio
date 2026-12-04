@@ -13,6 +13,7 @@ import { CutoutStage } from './Cutout';
 import { CropStage } from './Crop';
 import { useSprite } from '../../agent/sprite';
 import { askConfirm } from '../../components/ConfirmDialog';
+import { openLightbox } from './lightbox';
 
 export function Viewer({ project, imageId }: { project: Project; imageId: string }) {
   const img = useLiveQuery(() => db.images.get(imageId), [imageId], null);
@@ -47,6 +48,23 @@ export function Viewer({ project, imageId }: { project: Project; imageId: string
   };
   const close = () => setViewing(project.id, undefined);
 
+  // full-screen view, opened by clicking the picture (not in the tabs where clicks draw or crop)
+  const zoomable = tab !== 'cutout' && tab !== 'crop' && tab !== 'edit';
+  const lightbox = useRef<{ close: () => void } | 'opening' | null>(null);
+  const enlarge = async () => {
+    if (!zoomable || !ids || lightbox.current) return;
+    lightbox.current = 'opening';
+    const opened = await openLightbox(ids, imageId, (id) => {
+      // later, so the Esc that closed the lightbox does not also leave this view
+      setTimeout(() => {
+        lightbox.current = null;
+        if (useUI.getState().viewing[project.id]) setViewing(project.id, id);
+      });
+    });
+    lightbox.current = opened ?? null;
+  };
+  useEffect(() => () => void (typeof lightbox.current === 'object' && lightbox.current?.close()), []);
+
   // fit image into stage
   useLayoutEffect(() => {
     const el = stage.current;
@@ -66,6 +84,7 @@ export function Viewer({ project, imageId }: { project: Project; imageId: string
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (lightbox.current) return; // it has its own keys
       const t = e.target as HTMLElement;
       if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable) return;
       if (e.key === 'Escape') close();
@@ -144,7 +163,12 @@ export function Viewer({ project, imageId }: { project: Project; imageId: string
 
       <div ref={stage} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#09090b]">
         {url && fit.w > 0 && (
-          <div className="checker relative shadow-2xl" style={{ width: fit.w, height: fit.h }}>
+          <div
+            className={`checker relative shadow-2xl ${zoomable ? 'cursor-zoom-in' : ''}`}
+            style={{ width: fit.w, height: fit.h }}
+            onClick={() => void enlarge()}
+            title={zoomable ? 'Click to enlarge' : undefined}
+          >
             {tab === 'cutout' ? (
               <CutoutStage image={img} />
             ) : (
