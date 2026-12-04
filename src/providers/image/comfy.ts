@@ -147,8 +147,13 @@ export class ComfyBackend implements ImageBackend {
             throw new Error(`ComfyUI error: ${msg?.exception_message ?? 'execution failed'}`);
           }
           if (!entry.status?.completed && entry.status) continue;
-          const files: { filename: string; subfolder: string; type: string }[] = [];
-          for (const out of Object.values<any>(entry.outputs ?? {})) for (const img of out.images ?? []) if (img.type === 'output') files.push(img);
+          const images: { filename: string; subfolder: string; type: string }[] = Object.values<any>(entry.outputs ?? {}).flatMap((out) => out.images ?? []);
+          // saved images first; a workflow ending in PreviewImage only has "temp" ones
+          let files = images.filter((img) => img.type === 'output');
+          if (!files.length) files = images.filter((img) => img.type === 'temp');
+          if (!files.length) {
+            throw new Error('ComfyUI finished but returned no image. End the workflow with a SaveImage node (SaveImageWebsocket and some custom save nodes do not list their images in /history).');
+          }
           const blobs: Blob[] = [];
           for (const f of files) {
             const q = new URLSearchParams({ filename: f.filename, subfolder: f.subfolder, type: f.type });
