@@ -10,6 +10,8 @@ export function systemPrompt(
   caps: BackendCapabilities | undefined,
   slots: {
     canEdit: boolean;
+    /** the user switched img2img off */
+    noImg2img?: boolean;
     canUpscale: boolean;
     rec?: Recommended & { model: string };
     /** switched-on presets, and the saved characters that are not switched on */
@@ -90,7 +92,12 @@ export function systemPrompt(
           ' Wrong CFG or steps make images mangled, burnt, over-saturated, noisy or mushy. The automatic retries already switch to the recommended values when that happens; if it is still mangled afterwards, tell the user instead of generating again.',
       );
     }
-    if (!slots.canEdit)
+    if (slots.noImg2img)
+      lines.push(
+        'The user switched image editing (img2img) OFF: there is no edit_image tool. Create every image from scratch with generate_image or generate_batch. ' +
+          'When the user asks for a change to an earlier image, write a complete new prompt that includes the change and generate a new image. Never ask to set up or switch an edit model.',
+      );
+    else if (!slots.canEdit)
       lines.push(
         'Editing existing images is currently NOT possible: the generate model only works from text and no Edit model is selected (so there is no edit_image tool yet). ' +
           'When the user wants a change to an existing image: call list_models with purpose "edit", pick the most suitable model (prefer favourites, a similar style to the current model, and a reasonable price), then call request_model_change for the "edit" slot. ' +

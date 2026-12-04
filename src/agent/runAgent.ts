@@ -256,6 +256,8 @@ async function execTool(
       const src = await db.images.get(String(args.image_id));
       if (!src || src.projectId !== project.id) return { ...base, content: `No image with id ${args.image_id} in this project.`, isError: true };
       if (name === 'edit_image') {
+        // the tool is not offered then, but the model may still call it from what it sees earlier in the chat
+        if (project.defaults.noImg2img) return { ...base, content: 'Editing existing images is switched off in this project. Use generate_image to create a new image.', isError: true };
         const r = await editChecked(
           project,
           { source: src, prompt: String(args.prompt ?? src.prompt ?? ''), denoise: num(args.strength), count: clamp(num(args.count), 1, 8) },
@@ -328,7 +330,8 @@ export async function runAgent(projectId: string, text: string, imageIds: string
       let streamed = '';
       useUI.getState().setStreaming(asst.id, '');
       let res;
-      const editTarget = caps ? await resolveSlot(project, 'edit') : undefined;
+      const noImg2img = !!project.defaults.noImg2img;
+      const editTarget = caps && !noImg2img ? await resolveSlot(project, 'edit') : undefined;
       const canUpscale = caps ? !!(await resolveSlot(project, 'upscale')) : false;
       const rec = caps?.steps ? await recommendedFor(project).catch(() => undefined) : undefined;
       const act = await activePresets(project);
@@ -336,9 +339,9 @@ export async function runAgent(projectId: string, text: string, imageIds: string
       try {
         res = await llm.chat({
           model,
-          system: systemPrompt(project, imgConn, caps, { canEdit: !!editTarget?.backend.capabilities.img2img, canUpscale, rec, presets }),
+          system: systemPrompt(project, imgConn, caps, { canEdit: !!editTarget?.backend.capabilities.img2img, noImg2img, canUpscale, rec, presets }),
           messages: history,
-          tools: caps ? buildTools(caps, { edit: editTarget?.backend.capabilities, canUpscale }) : undefined,
+          tools: caps ? buildTools(noImg2img ? { ...caps, denoise: false } : caps, { edit: editTarget?.backend.capabilities, canUpscale }) : undefined,
           signal: ctrl.signal,
           onText: (d) => {
             streamed += d;

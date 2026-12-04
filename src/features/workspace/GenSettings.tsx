@@ -200,7 +200,17 @@ export function GenSettings({ project, onClose }: { project: Project; onClose: (
             </datalist>
           </Field>
         )}
-        {(!caps || caps.denoise) && (
+        <div className="rounded-lg border border-line p-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={d.noImg2img ?? false} onChange={(e) => set({ noImg2img: e.target.checked })} />
+            Always create new images (no img2img)
+          </label>
+          <p className="mt-1 text-[11px] leading-snug text-muted">
+            Takes the edit tool away from the chat assistant, so it can’t rework an earlier image. Direct mode with an attached image and the image viewer’s
+            tools still work.
+          </p>
+        </div>
+        {(!caps || caps.denoise) && !d.noImg2img && (
           <Field label={`Default img2img strength: ${d.denoise.toFixed(2)}`}>
             <input type="range" min={0.05} max={1} step={0.05} value={d.denoise} onChange={(e) => set({ denoise: +e.target.value })} className="w-full accent-violet-500" />
           </Field>
