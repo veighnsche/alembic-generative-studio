@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, CheckSquare, Download, Heart, ImagePlus, MessageSquarePlus, Send, Trash2, Upload, X } from 'lucide-react';
 import { approveImage } from '../../agent/verify';
@@ -10,10 +10,11 @@ import { downloadBlob, extFromType } from '../../lib/image';
 import { errMsg } from '../../lib/http';
 import { useUI, type Job } from '../../store/ui';
 import { askConfirm } from '../../components/ConfirmDialog';
+import { justify } from '../../lib/justify';
 
 export function Gallery({ project }: { project: Project }) {
   const [filter, setFilter] = useState<'all' | 'fav' | 'gen' | 'upload'>('all');
-  const [size, setSize] = useState(200);
+  const [size, setSize] = useState(240);
   const images = useLiveQuery(
     () =>
       db.images
@@ -28,6 +29,21 @@ export function Gallery({ project }: { project: Project }) {
   const jobs = useMemo(() => allJobs.filter((j) => j.projectId === project.id), [allJobs, project.id]);
   const fileRef = useRef<HTMLInputElement>(null);
   const toast = useUI((s) => s.toast);
+  // the grid's width, for laying out the rows
+  const [grid, setGrid] = useState<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    if (!grid) return;
+    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
+    ro.observe(grid);
+    return () => ro.disconnect();
+  }, [grid]);
+  const boxes = useMemo(() => {
+    // a running job has no size yet: it gets the project's ratio
+    const ratio = (w: number, h: number) => (w > 0 && h > 0 ? w / h : 1);
+    const ratios = [...jobs.map(() => ratio(project.defaults.width, project.defaults.height)), ...(images ?? []).map((i) => ratio(i.width, i.height))];
+    return justify(ratios, width, Math.min(size, width / 2));
+  }, [jobs, images, width, size, project.defaults.width, project.defaults.height]);
   const [dropping, setDropping] = useState(false);
   // bulk selection: tap images to mark them, then delete them together
   const [selected, setSelected] = useState<Set<string> | null>(null);
@@ -92,7 +108,7 @@ export function Gallery({ project }: { project: Project }) {
           ))}
         </div>
         <div className="flex-1" />
-        <input type="range" min={120} max={360} value={size} onChange={(e) => setSize(+e.target.value)} className="hidden w-24 accent-violet-500 sm:block" title="Thumbnail size" />
+        <input type="range" min={120} max={480} value={size} onChange={(e) => setSize(+e.target.value)} className="hidden w-24 accent-violet-500 sm:block" title="Thumbnail size" />
         <input ref={fileRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => (upload(e.target.files ?? []), (e.target.value = ''))} />
         {selected ? (
           <>
@@ -118,7 +134,7 @@ export function Gallery({ project }: { project: Project }) {
           </>
         )}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+      <div className="min-h-0 flex-1 overflow-y-auto p-3 [scrollbar-gutter:stable]">
         {images && images.length === 0 && jobs.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center text-center text-muted">
             <ImagePlus size={40} className="mb-3 text-zinc-700" />
@@ -126,20 +142,22 @@ export function Gallery({ project }: { project: Project }) {
             <p className="text-xs text-zinc-600">Drop images here to upload references.</p>
           </div>
         )}
-        <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(${size}px, calc(50% - 4px)), 1fr))` }}>
-          {jobs.map((j) => (
-            <JobTile key={j.id} job={j} />
+        <div ref={setGrid} className="flex flex-wrap gap-2">
+          {jobs.map((j, i) => (
+            <JobTile key={j.id} job={j} width={boxes[i]?.width} height={boxes[i]?.height} />
           ))}
-          {images?.map((img) => <Tile key={img.id} img={img} selecting={!!selected} picked={!!selected?.has(img.id)} onPick={toggle} />)}
+          {images?.map((img, i) => (
+            <Tile key={img.id} img={img} width={boxes[jobs.length + i]?.width} height={boxes[jobs.length + i]?.height} selecting={!!selected} picked={!!selected?.has(img.id)} onPick={toggle} />
+          ))}
         </div>
       </div>
     </div>
   );
 }
 
-function JobTile({ job }: { job: Job }) {
+function JobTile({ job, width, height }: { job: Job; width?: number; height?: number }) {
   return (
-    <div className="relative flex aspect-square flex-col items-center justify-center overflow-hidden rounded-lg border border-accent/40 bg-panel2">
+    <div style={{ width, height }} className="relative flex flex-col items-center justify-center overflow-hidden rounded-lg border border-accent/40 bg-panel2">
       {job.preview && <img src={job.preview} alt="" className="absolute inset-0 h-full w-full object-cover opacity-60" />}
       <div className="relative flex flex-col items-center gap-2 px-3 text-center">
         <Spinner size={20} />
@@ -159,14 +177,17 @@ function JobTile({ job }: { job: Job }) {
   );
 }
 
-const Tile = memo(function Tile({ img, selecting, picked, onPick }: { img: ImageRecord; selecting: boolean; picked: boolean; onPick: (id: string) => void }) {
-  const url = useBlobUrl(img.thumb);
+const Tile = memo(function Tile({ img, width, height, selecting, picked, onPick }: { img: ImageRecord; width?: number; height?: number; selecting: boolean; picked: boolean; onPick: (id: string) => void }) {
+  // the stored thumbnail is 384px on its long side: bigger tiles show the original (not for animations, which would play)
+  const large = Math.max(width ?? 0, height ?? 0) * window.devicePixelRatio > 384 && !img.params?.animated;
+  const url = useBlobUrl(large ? img.blob : img.thumb);
   const { setViewing, attach, toast } = useUI.getState();
   const stop = (e: React.MouseEvent) => e.stopPropagation();
   const dramatis = useDramatis((s) => s.session);
   return (
     <div
-      className={`group checker relative aspect-square cursor-pointer overflow-hidden rounded-lg border ${picked ? 'border-accent ring-2 ring-accent' : 'border-line hover:border-accent'}`}
+      style={{ width, height }}
+      className={`group checker relative cursor-pointer overflow-hidden rounded-lg border ${picked ? 'border-accent ring-2 ring-accent' : 'border-line hover:border-accent'}`}
       onClick={() => (selecting ? onPick(img.id) : setViewing(img.projectId, img.id))}
       draggable
       onDragStart={(e) => e.dataTransfer.setData('application/x-studio-image', img.id)}
@@ -197,8 +218,8 @@ const Tile = memo(function Tile({ img, selecting, picked, onPick }: { img: Image
           ✓ approved
         </span>
       )}
-      <div className={`absolute right-1.5 bottom-1.5 left-1.5 flex items-center gap-1 touch-show opacity-0 transition group-hover:opacity-100${selecting ? ' hidden' : ''}`}>
-        <span className="min-w-0 flex-1 truncate text-[11px] text-zinc-200">{img.prompt}</span>
+      <div className={`absolute right-1.5 bottom-1.5 left-1.5 flex flex-wrap items-center justify-end gap-1 touch-show opacity-0 transition group-hover:opacity-100${selecting ? ' hidden' : ''}`}>
+        <span className="min-w-0 flex-1 basis-16 truncate text-[11px] text-zinc-200">{img.prompt}</span>
         {dramatis && (
           <IconBtn title="Use in Dramatis" onClick={(e) => (stop(e), void pickForDramatis(img.blob))}>
             <Send size={13} />
