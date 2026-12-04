@@ -48,6 +48,15 @@ export async function deleteProject(id: string, opts?: { keepFiles?: boolean }) 
   if (!opts?.keepFiles) void removeOutputFiles(project, images, true);
 }
 
+/** Removes every project with its chats and images. Providers and settings stay, and so do files already saved to the output folder. */
+export async function deleteAllProjects() {
+  await db.transaction('rw', db.projects, db.messages, db.images, async () => {
+    await db.messages.clear();
+    await db.images.clear();
+    await db.projects.clear();
+  });
+}
+
 /** Deleted in Alembic → deleted from the output folder too. */
 async function removeOutputFiles(project: Project | undefined, images: ImageRecord[], projectGone = false) {
   await removeSaved(images, project?.name, projectGone);

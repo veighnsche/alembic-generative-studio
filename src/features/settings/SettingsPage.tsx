@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeft, Check, Pencil, Plus, Shuffle, Trash2 } from 'lucide-react';
 import { db, type Connection } from '../../db/schema';
-import { deleteConnection } from '../../db/repo';
+import { deleteAllProjects, deleteConnection } from '../../db/repo';
 import { presetById } from '../../providers/presets';
 import { forgetModelLists } from '../../providers/models';
 import { checkProxy } from '../../lib/http';
@@ -98,6 +98,17 @@ export function SettingsPage() {
         <section className="card p-5 text-sm">
           <h2 className="mb-2 font-semibold">Local data</h2>
           <p className="mb-3 text-muted">{usage ?? 'Storage usage unavailable.'}</p>
+          <div className="flex flex-wrap gap-2">
+          <button
+            className="btn text-red-400"
+            onClick={async () => {
+              if (!(await askConfirm('Delete all projects, chats and images from this browser? Providers and settings are kept. This cannot be undone.', 'Delete projects'))) return;
+              await deleteAllProjects();
+              location.href = BASE;
+            }}
+          >
+            <Trash2 size={15} /> Delete projects, chats & images
+          </button>
           <button
             className="btn text-red-400"
             onClick={async () => {
@@ -108,6 +119,7 @@ export function SettingsPage() {
           >
             <Trash2 size={15} /> Delete all local data
           </button>
+          </div>
         </section>
       </main>
       {editing && <ConnectionDialog conn={editing.conn} onClose={() => setEditing(null)} />}
