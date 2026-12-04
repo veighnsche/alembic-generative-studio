@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Accessibility, ArrowUp, Bot, Brush, ImageIcon, ImagePlus, Images, ListOrdered, Palette, Paperclip, Square, UserRound, Wand2, X } from 'lucide-react';
+import { Accessibility, ArrowUp, Bot, Brush, ChevronDown, ChevronRight, ImageIcon, ImagePlus, Images, ListOrdered, Palette, Paperclip, Square, UserRound, Wand2, X } from 'lucide-react';
 import { ActivePresetChips, PresetMenu } from './PresetMenu';
 import { db, maxRetries, refRetries, refTolerance, type ImageSlot } from '../../db/schema';
 import type { Project } from '../../db/schema';
@@ -32,6 +32,11 @@ export function Composer({ project }: { project: Project }) {
   };
   // which model slot the image picker (and the settings warning) shows
   const [pickSlot, setPickSlot] = useState<PickSlot>(() => (['generate', 'img2img', 'edit'].includes(safeGet('composerSlot') ?? '') ? (safeGet('composerSlot') as PickSlot) : 'generate'));
+  const [showModels, setShowModels] = useState(() => safeGet('composerModels') !== '0');
+  const toggleModels = () => {
+    setShowModels(!showModels);
+    safeSet('composerModels', showModels ? '0' : '1');
+  };
   const attachments = useUI((s) => s.attachments[project.id] ?? EMPTY);
   const poseId = useUI((s) => s.poses[project.id]);
   // which model would get the reference images (re-checked when the models or the option change)
@@ -178,7 +183,11 @@ export function Composer({ project }: { project: Project }) {
         </div>
       )}
       <RecommendedHint project={project} slot={pickSlot} compact />
-      <div className="mb-2 space-y-1.5">
+      <button className="mb-1.5 flex items-center gap-1 text-[11px] text-muted hover:text-zinc-200" onClick={toggleModels} aria-expanded={showModels}>
+        {showModels ? <ChevronDown size={12} /> : <ChevronRight size={12} />} Models
+      </button>
+      {/* only hidden when collapsed, so the pickers keep their state */}
+      <div className={`mb-2 space-y-1.5 ${showModels ? '' : 'hidden'}`}>
         <div className="flex min-w-0">
           <ModelPicker project={project} kind="chat" />
         </div>
