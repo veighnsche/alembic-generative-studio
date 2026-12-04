@@ -44,6 +44,8 @@ interface UIState {
   composerPrefill: Record<string, string | undefined>;
   /** streaming assistant text, keyed by message id */
   streaming: Record<string, string>;
+  /** streaming reasoning, keyed by message id */
+  thinking: Record<string, string>;
   /** project ids with an agent run in progress */
   busy: Record<string, AbortController | undefined>;
 
@@ -58,6 +60,7 @@ interface UIState {
   clearAttachments(projectId: string): void;
   prefill(projectId: string, text?: string): void;
   setStreaming(msgId: string, text?: string): void;
+  setThinking(msgId: string, text?: string): void;
   setBusy(projectId: string, ctrl?: AbortController): void;
 }
 
@@ -93,6 +96,7 @@ export const useUI = create<UIState>((set, get) => ({
   },
   composerPrefill: {},
   streaming: {},
+  thinking: {},
   busy: {},
 
   addJob(j) {
@@ -131,6 +135,14 @@ export const useUI = create<UIState>((set, get) => ({
   },
   prefill(projectId, text) {
     set((s) => ({ composerPrefill: { ...s.composerPrefill, [projectId]: text } }));
+  },
+  setThinking(msgId, text) {
+    set((s) => {
+      const next = { ...s.thinking };
+      if (text === undefined) delete next[msgId];
+      else next[msgId] = text;
+      return { thinking: next };
+    });
   },
   setStreaming(msgId, text) {
     set((s) => {

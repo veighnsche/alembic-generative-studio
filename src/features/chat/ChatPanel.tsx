@@ -16,11 +16,12 @@ const SUGGESTIONS = [
 export function ChatPanel({ project }: { project: Project }) {
   const messages = useLiveQuery(() => db.messages.where('projectId').equals(project.id).sortBy('createdAt'), [project.id]);
   const streaming = useUI((s) => s.streaming);
+  const thinking = useUI((s) => s.thinking);
   const busy = useUI((s) => !!s.busy[project.id]);
   const scroller = useRef<HTMLDivElement>(null);
   const prefill = useUI((s) => s.prefill);
 
-  const streamLen = Object.values(streaming).reduce((a, s) => a + s.length, 0);
+  const streamLen = [...Object.values(streaming), ...Object.values(thinking)].reduce((a, s) => a + s.length, 0);
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -63,7 +64,7 @@ export function ChatPanel({ project }: { project: Project }) {
           </div>
         )}
         <div className="space-y-3">
-          {messages?.map((m) => <MessageView key={m.id} message={m} project={project} streamingText={streaming[m.id]} />)}
+          {messages?.map((m) => <MessageView key={m.id} message={m} project={project} streamingText={streaming[m.id]} streamingThinking={thinking[m.id]} />)}
         </div>
       </div>
       <Composer project={project} />

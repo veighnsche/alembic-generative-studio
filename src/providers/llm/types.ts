@@ -22,11 +22,14 @@ export interface ChatRequest {
   maxTokens?: number;
   signal?: AbortSignal;
   onText?: (delta: string) => void;
+  /** reasoning sent apart from the reply text */
+  onThinking?: (delta: string) => void;
 }
 
 export interface ChatResponse {
   text: string;
   toolCalls: ToolCall[];
+  thinking?: string;
 }
 
 export interface LLMProvider {

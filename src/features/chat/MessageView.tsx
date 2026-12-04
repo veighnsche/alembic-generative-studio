@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlertTriangle, ImageOff, Wrench } from 'lucide-react';
+import { AlertTriangle, Brain, ImageOff, Wrench } from 'lucide-react';
 import { db, type Message, type Project } from '../../db/schema';
 import { Markdown, Spinner, useBlobUrl } from '../../components/common';
 import { useUI } from '../../store/ui';
@@ -44,7 +44,7 @@ function PoseNote({ imageIds }: { imageIds: string[] }) {
   return <div className="mt-1 text-[11px] text-muted">Pose applied via {via.join(' / ')}</div>;
 }
 
-function MessageViewInner({ message: m, project, streamingText }: { message: Message; project: Project; streamingText?: string }) {
+function MessageViewInner({ message: m, project, streamingText, streamingThinking }: { message: Message; project: Project; streamingText?: string; streamingThinking?: string }) {
   if (m.role === 'user') {
     const images = m.parts.filter((p) => p.type === 'image');
     const text = m.parts.filter((p) => p.type === 'text').map((p) => (p as any).text).join('\n');
@@ -96,11 +96,13 @@ function MessageViewInner({ message: m, project, streamingText }: { message: Mes
   // assistant
   const text = streamingText ?? m.parts.filter((p) => p.type === 'text').map((p) => (p as any).text).join('\n');
   const images = m.parts.filter((p) => p.type === 'image');
+  const thinking = streamingThinking ?? m.thinking;
   return (
     <div className="space-y-1.5">
+      {thinking && <Thoughts text={thinking} live={streamingText === ''} />}
       {text ? (
         <Markdown text={text} onImageRef={(id) => useUI.getState().setViewing(project.id, id)} />
-      ) : streamingText !== undefined ? (
+      ) : streamingText !== undefined && !thinking ? (
         <div className="flex items-center gap-2 text-xs text-muted">
           <Spinner size={12} /> Thinking…
         </div>
@@ -122,6 +124,18 @@ function MessageViewInner({ message: m, project, streamingText }: { message: Mes
         </div>
       )}
     </div>
+  );
+}
+
+/** The model's reasoning: collapsed until clicked. */
+function Thoughts({ text, live }: { text: string; live: boolean }) {
+  return (
+    <details className="text-xs text-muted">
+      <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 hover:text-zinc-200">
+        {live ? <Spinner size={11} /> : <Brain size={12} />} {live ? 'Thinking…' : 'Thinking'}
+      </summary>
+      <div className="mt-1 max-h-64 overflow-y-auto border-l-2 border-line pl-2.5 text-[11px] leading-relaxed whitespace-pre-wrap text-zinc-400">{text}</div>
+    </details>
   );
 }
 

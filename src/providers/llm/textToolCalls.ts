@@ -138,6 +138,16 @@ function repairNative(body: string): string {
   return b.replace(/([{,]\s*(?:prompt|negative_prompt|image_id)\s*:\s*)(?!<\|"\|>|["'\s])([\s\S]*?)(?=,\s*[a-z_]+\s*:|\}$)/g, `$1${NATIVE_QUOTE}$2${NATIVE_QUOTE}`);
 }
 
+/** Separates thoughts written into the reply itself (a thought channel, or a leading <think> block); the end tag may still be missing. */
+export function splitThinking(reply: string): { text: string; thinking: string } {
+  const thoughts: string[] = [];
+  const text = reply.replace(/<\|channel>(?:thought)?([\s\S]*?)(?:<channel\|>|$)|^\s*<think>([\s\S]*?)(?:<\/think>|$)/g, (_, channel, think) => {
+    thoughts.push((channel ?? think).trim());
+    return '';
+  });
+  return { text: thoughts.length ? text.trim() : reply, thinking: thoughts.filter(Boolean).join('\n\n') };
+}
+
 /** Finds tool calls written in `reply`; `text` comes back without them. */
 export function textToolCalls(reply: string, toolNames: string[]): { text: string; calls: TextToolCall[] } {
   // thoughts and tool responses the model made up are not part of its answer

@@ -120,6 +120,8 @@ export interface Message {
   projectId: string;
   role: 'user' | 'assistant' | 'tool';
   parts: Part[];
+  /** assistant message: the model's reasoning, shown collapsed and never sent back to the model */
+  thinking?: string;
   toolCalls?: ToolCall[];
   toolResults?: ToolResult[];
   error?: string;

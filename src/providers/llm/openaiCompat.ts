@@ -4,7 +4,7 @@ import { blobToDataUrl, resizeBlob } from '../../lib/image';
 import { extractModelList, isChatModel } from '../classify';
 import { readSSE } from '../../lib/sse';
 import { uid } from '../../lib/id';
-import { parseLoose, textToolCalls } from './textToolCalls';
+import { parseLoose, splitThinking, textToolCalls } from './textToolCalls';
 import type { ChatRequest, ChatResponse, LLMMessage, LLMProvider } from './types';
 
 /** OpenAI Chat Completions. Also works for Ollama (/v1), LM Studio, OpenRouter, vLLM, etc. */
@@ -119,6 +119,7 @@ export class OpenAICompatProvider implements LLMProvider {
     });
 
     let text = '';
+    let reasoning = '';
     const calls: { id?: string; name: string; args: string }[] = [];
     const ctype = res.headers.get('content-type') || '';
     if (!ctype.includes('event-stream')) {
@@ -126,6 +127,7 @@ export class OpenAICompatProvider implements LLMProvider {
       const j = await res.json();
       const msg = j.choices?.[0]?.message ?? {};
       text = msg.content ?? '';
+      reasoning = msg.reasoning ?? msg.reasoning_content ?? '';
       if (text) req.onText?.(text);
       for (const tc of msg.tool_calls ?? []) calls.push({ id: tc.id, name: tc.function?.name, args: tc.function?.arguments ?? '' });
     } else {
@@ -140,6 +142,12 @@ export class OpenAICompatProvider implements LLMProvider {
         if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
         const delta = j.choices?.[0]?.delta;
         if (!delta) continue;
+        // Ollama calls it `reasoning`, others `reasoning_content`
+        const thought = delta.reasoning ?? delta.reasoning_content;
+        if (typeof thought === 'string' && thought) {
+          reasoning += thought;
+          req.onThinking?.(thought);
+        }
         if (delta.content) {
           text += delta.content;
           req.onText?.(delta.content);
@@ -168,12 +176,14 @@ export class OpenAICompatProvider implements LLMProvider {
         }
         return { id: c.id || 'call_' + uid(), name: c.name, args };
       });
+    const split = splitThinking(text);
+    const thinking = [reasoning.trim(), split.thinking].filter(Boolean).join('\n\n') || undefined;
     // some local models write the call into the reply instead of returning tool_calls
     if (!toolCalls.length && req.tools?.length) {
-      const found = textToolCalls(text, req.tools.map((t) => t.name));
-      return { text: found.text, toolCalls: found.calls.map((c) => ({ id: 'call_' + uid(), ...c })) };
+      const found = textToolCalls(split.text, req.tools.map((t) => t.name));
+      return { text: found.text, thinking, toolCalls: found.calls.map((c) => ({ id: 'call_' + uid(), ...c })) };
     }
-    return { text, toolCalls };
+    return { text: split.text, thinking, toolCalls };
   }
 }
 

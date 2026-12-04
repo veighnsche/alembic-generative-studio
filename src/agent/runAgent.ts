@@ -1,4 +1,5 @@
 import { db, maxRetries, type GenDefaults, type ImageRecord, type Message, type Project, type ToolResult } from '../db/schema';
+import { splitThinking } from '../providers/llm/textToolCalls';
 import { getSetting, addMessage, updateProject } from '../db/repo';
 import { describeSize, parseAspect, parseResolution, sizeFor } from '../lib/size';
 import { errMsg } from '../lib/http';
@@ -330,6 +331,15 @@ export async function runAgent(projectId: string, text: string, imageIds: string
       const history = await buildHistory(await db.messages.where('projectId').equals(projectId).sortBy('createdAt'));
       const asst = await addMessage({ projectId, role: 'assistant', parts: [] });
       let streamed = '';
+      let reasoning = '';
+      // thoughts arrive apart from the reply, or written into it
+      const live = () => {
+        const s = splitThinking(streamed);
+        const thinking = [reasoning, s.thinking].filter(Boolean).join('\n\n');
+        useUI.getState().setStreaming(asst.id, s.text);
+        useUI.getState().setThinking(asst.id, thinking || undefined);
+        return { text: s.text, thinking: thinking || undefined };
+      };
       useUI.getState().setStreaming(asst.id, '');
       let res;
       const noImg2img = !!project.defaults.noImg2img;
@@ -349,21 +359,29 @@ export async function runAgent(projectId: string, text: string, imageIds: string
           signal: ctrl.signal,
           onText: (d) => {
             streamed += d;
-            useUI.getState().setStreaming(asst.id, streamed);
+            live();
+          },
+          onThinking: (d) => {
+            reasoning += d;
+            live();
           },
         });
       } catch (e) {
         const aborted = (e as Error).name === 'AbortError';
+        const partial = live();
         await db.messages.update(asst.id, {
-          parts: streamed ? [{ type: 'text', text: streamed }] : [],
+          parts: partial.text ? [{ type: 'text', text: partial.text }] : [],
+          thinking: partial.thinking,
           error: aborted ? 'Stopped.' : errMsg(e),
         });
         return;
       } finally {
         useUI.getState().setStreaming(asst.id, undefined);
+        useUI.getState().setThinking(asst.id, undefined);
       }
       await db.messages.update(asst.id, {
         parts: res.text ? [{ type: 'text', text: res.text }] : [],
+        thinking: res.thinking,
         toolCalls: res.toolCalls.length ? res.toolCalls : undefined,
       });
       if (!res.toolCalls.length) return;
