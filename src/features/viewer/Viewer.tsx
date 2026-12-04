@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronLeft, ChevronRight, Download, ExternalLink, Heart, LayoutGrid, MessageSquarePlus, Send, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, ExternalLink, Eye, Heart, LayoutGrid, MessageSquarePlus, Send, Trash2 } from 'lucide-react';
 import { pickForDramatis, useDramatis } from '../../lib/dramatis';
 import { db, type Project } from '../../db/schema';
 import { deleteImage } from '../../db/repo';
@@ -14,6 +14,7 @@ import { CropStage } from './Crop';
 import { useSprite } from '../../agent/sprite';
 import { askConfirm } from '../../components/ConfirmDialog';
 import { openLightbox } from './lightbox';
+import { useAutoShow } from './useAutoShow';
 
 export function Viewer({ project, imageId }: { project: Project; imageId: string }) {
   const img = useLiveQuery(() => db.images.get(imageId), [imageId], null);
@@ -26,6 +27,8 @@ export function Viewer({ project, imageId }: { project: Project; imageId: string
   const { setViewing, attach, toast } = useUI.getState();
   const [tab, setTab] = useState<ActionTab>('info');
   const dramatis = useDramatis((s) => s.session);
+  const autoShow = useUI((s) => s.autoShow);
+  useAutoShow(project.id);
   const [brush, setBrush] = useState(48);
   const [erase, setErase] = useState(false);
   const mask = useRef<MaskHandle>(null);
@@ -58,7 +61,7 @@ export function Viewer({ project, imageId }: { project: Project; imageId: string
       // later, so the Esc that closed the lightbox does not also leave this view
       setTimeout(() => {
         lightbox.current = null;
-        if (useUI.getState().viewing[project.id]) setViewing(project.id, id);
+        if (useUI.getState().viewing[project.id] === imageId) setViewing(project.id, id);
       });
     });
     lightbox.current = opened ?? null;
@@ -120,6 +123,14 @@ export function Viewer({ project, imageId }: { project: Project; imageId: string
         </span>
         <button className="btn-ghost" onClick={() => go(1)} title="Next (→)">
           <ChevronRight size={16} />
+        </button>
+        <button
+          className={`btn-ghost shrink-0 gap-1 ${autoShow ? 'bg-accent/20 text-white' : ''}`}
+          onClick={() => useUI.getState().toggleAutoShow()}
+          aria-pressed={autoShow}
+          title="Auto: show each newly generated image here"
+        >
+          <Eye size={15} /> <span className="hidden text-xs sm:inline">Auto</span>
         </button>
         <span className="ml-2 hidden truncate text-xs text-muted sm:inline">
           {img.width}×{img.height} · {img.op}

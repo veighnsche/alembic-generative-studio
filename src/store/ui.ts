@@ -35,6 +35,9 @@ interface UIState {
   toasts: Toast[];
   /** image open in the viewer, per project */
   viewing: Record<string, string | undefined>;
+  /** the detail view moves on to every newly generated image */
+  autoShow: boolean;
+  toggleAutoShow(): void;
   /** composer attachments (image ids), per project */
   attachments: Record<string, string[]>;
   /** active pose reference (pose image id), per project: applied to every new image until removed */
@@ -88,6 +91,13 @@ export const useUI = create<UIState>((set, get) => ({
   },
   jobs: [],
   toasts: [],
+  autoShow: localStorage.getItem('autoShow') === '1',
+  toggleAutoShow() {
+    set((s) => {
+      localStorage.setItem('autoShow', s.autoShow ? '0' : '1');
+      return { autoShow: !s.autoShow };
+    });
+  },
   viewing: {},
   attachments: {},
   poses: {},
