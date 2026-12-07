@@ -15,6 +15,12 @@ const DEFAULT_SYNC_SERVER = 'https://thatbio.vercel.app/tools/alembic/api/sync';
 const SYNC_SERVER = (process.env.ALEMBIC_SYNC_SERVER ?? DEFAULT_SYNC_SERVER).trim();
 const SYNC_UPSTREAM = /^https?:\/\//i.test(SYNC_SERVER) ? SYNC_SERVER : '';
 
+/**
+ * Host names a self-hosted copy is served under (comma-separated). Such a copy behaves like a local one:
+ * progress relay on, proxy used for LAN providers, no analytics. Put it behind a login.
+ */
+const APP_HOSTS = (process.env.APP_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean);
+
 async function readBody(req: Connect.IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(c as Buffer);
@@ -132,7 +138,7 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,png,webp,svg,ico,woff2}'],
         navigateFallback: 'index.html',
-        navigateFallbackDenylist: [/\/api\//],
+        navigateFallbackDenylist: [/\/api\//, /\/_login/], // a self-hosted copy's login page must reach the server
         cleanupOutdatedCaches: true,
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
       },
@@ -140,9 +146,10 @@ export default defineConfig({
     }),
   ],
   define: {
+    __APP_HOSTS__: JSON.stringify(APP_HOSTS),
     // the hosted app a phone should open when it scans a sync QR code shown by a local copy
     __SYNC_PUBLIC_URL__: JSON.stringify(SYNC_UPSTREAM.replace(/api\/sync\/?$/, '')),
   },
   server: { port: 5178, host: 'localhost' },
-  preview: { port: 5178, host: 'localhost' },
+  preview: { port: 5178, host: 'localhost', allowedHosts: APP_HOSTS },
 });

@@ -2,6 +2,7 @@ import type { Connection } from '../../db/schema';
 import { asset } from '../../lib/base';
 import { apiFetch, apiJson, sleep, trimUrl, via } from '../../lib/http';
 import { uid } from '../../lib/id';
+import { isOwnHost } from '../../lib/ownHost';
 import { imageSize, toPng } from '../../lib/image';
 import type { BackendCapabilities, GenContext, GenImage, GenParams, ImageBackend, Img2ImgParams, UpscaleOptions } from './types';
 import { fillWorkflow, IMG2IMG, INPAINT, TXT2IMG, UPSCALE_MODEL, UPSCALE_SIMPLE, type Workflow } from './comfyWorkflows';
@@ -39,7 +40,7 @@ export class ComfyBackend implements ImageBackend {
   /** Progress socket. With the proxy on, a local copy relays it too (server/wsRelay.ts); hosted copies have no relay. */
   private wsUrl() {
     const direct = this.base.replace(/^http/, 'ws') + `/ws?clientId=${this.clientId}`;
-    if (!this.conn.useProxy || !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) return direct;
+    if (!this.conn.useProxy || !isOwnHost()) return direct;
     return `${location.origin.replace(/^http/, 'ws')}${asset('api/proxy-ws')}?url=${encodeURIComponent(direct)}`;
   }
   private headers(json = true): Record<string, string> {

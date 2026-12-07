@@ -1,15 +1,15 @@
 /**
  * WebSocket side of the local proxy, for ComfyUI's progress messages (/ws). Like /api/proxy it connects from
  * this machine without the page's Origin, which ComfyUI refuses unless started with --enable-cors-header.
- * Request: ws://<local app>/api/proxy-ws?url=<encoded target URL>. Local dev/preview server only.
+ * Request: ws://<app>/api/proxy-ws?url=<encoded target URL>. Dev/preview server only.
  */
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import type { Duplex } from 'node:stream';
 
-const LOCAL = ['localhost', '127.0.0.1', '[::1]'];
+const LOCAL = ['localhost', '127.0.0.1', '[::1]', ...(process.env.APP_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean)];
 
-/** Only the app's own page on this machine may use the relay, not other websites open in the browser. */
+/** Only the app's own page (on this machine, or on a host in APP_HOSTS) may use the relay, not other websites open in the browser. */
 function fromOwnPage(req: IncomingMessage): boolean {
   try {
     const origin = new URL(req.headers.origin ?? '');

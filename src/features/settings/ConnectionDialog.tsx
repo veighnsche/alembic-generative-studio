@@ -1,4 +1,5 @@
 import { CloudflarePrices } from './CloudflarePrices';
+import { isOwnHost } from '../../lib/ownHost';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, ExternalLink, RefreshCw, XCircle } from 'lucide-react';
 import type { ChatApi, Connection, ImageApi } from '../../db/schema';
@@ -15,7 +16,7 @@ import { OAuthAccount } from './OAuthAccount';
 import { askConfirm } from '../../components/ConfirmDialog';
 
 function fromPreset(p: Preset, proxyOk: boolean): Connection {
-  const pageIsLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
+  const pageIsLocal = isOwnHost();
   return {
     id: uid(),
     name: p.name,
