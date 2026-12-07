@@ -1,11 +1,12 @@
 import type { Connection, ToolCall } from '../../db/schema';
-import { apiFetch, apiJson, trimUrl, via } from '../../lib/http';
+import { apiFetch, apiJson, readJson, trimUrl, via } from '../../lib/http';
 import { blobToDataUrl, resizeBlob } from '../../lib/image';
 import { extractModelList, isChatModel } from '../classify';
 import { readSSE } from '../../lib/sse';
 import { uid } from '../../lib/id';
 import { parseLoose, splitThinking, textToolCalls } from './textToolCalls';
 import type { ChatRequest, ChatResponse, LLMMessage, LLMProvider } from './types';
+import { cutOff, emptyReply, reportedError } from './replyErrors';
 
 /** OpenAI Chat Completions. Also works for Ollama (/v1), LM Studio, OpenRouter, vLLM, etc. */
 export class OpenAICompatProvider implements LLMProvider {
@@ -120,26 +121,34 @@ export class OpenAICompatProvider implements LLMProvider {
 
     let text = '';
     let reasoning = '';
+    let finish: string | undefined;
     const calls: { id?: string; name: string; args: string }[] = [];
     const ctype = res.headers.get('content-type') || '';
     if (!ctype.includes('event-stream')) {
       // Some servers ignore stream:true
-      const j = await res.json();
+      const j = await readJson(res);
+      if (j.error) throw reportedError(j.error, res);
       const msg = j.choices?.[0]?.message ?? {};
+      finish = j.choices?.[0]?.finish_reason ?? undefined;
       text = msg.content ?? '';
       reasoning = msg.reasoning ?? msg.reasoning_content ?? '';
       if (text) req.onText?.(text);
       for (const tc of msg.tool_calls ?? []) calls.push({ id: tc.id, name: tc.function?.name, args: tc.function?.arguments ?? '' });
     } else {
+      let done = false;
       for await (const ev of readSSE(res)) {
-        if (ev.data === '[DONE]') break;
+        if (ev.data === '[DONE]') {
+          done = true;
+          break;
+        }
         let j: any;
         try {
           j = JSON.parse(ev.data);
         } catch {
           continue;
         }
-        if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
+        if (j.error) throw reportedError(j.error, res);
+        if (j.choices?.[0]?.finish_reason) finish = j.choices[0].finish_reason;
         const delta = j.choices?.[0]?.delta;
         if (!delta) continue;
         // Ollama calls it `reasoning`, others `reasoning_content`
@@ -163,7 +172,10 @@ export class OpenAICompatProvider implements LLMProvider {
           }
         }
       }
+      // neither the [DONE] line nor a finish_reason: the stream was cut, not finished
+      if (!done && !finish) throw cutOff(res, req.model);
     }
+    if (!text.trim() && !reasoning.trim() && !calls.some((c) => c?.name)) throw emptyReply(res, req.model, finish);
 
     const toolCalls: ToolCall[] = calls
       .filter((c) => c && c.name)

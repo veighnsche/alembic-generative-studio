@@ -3,6 +3,7 @@ import { apiFetch, apiJson, trimUrl, via } from '../../lib/http';
 import { parseDataUrl } from '../../lib/image';
 import { readSSE } from '../../lib/sse';
 import type { ChatRequest, ChatResponse, LLMMessage, LLMProvider } from './types';
+import { cutOff, emptyReply, reportedError } from './replyErrors';
 
 export class AnthropicProvider implements LLMProvider {
   constructor(private conn: Connection) {}
@@ -88,6 +89,8 @@ export class AnthropicProvider implements LLMProvider {
     });
 
     let text = '';
+    let stopped = false;
+    let stopReason: string | undefined;
     const blocks: Record<number, { type: string; id?: string; name?: string; json: string }> = {};
     for await (const ev of readSSE(res)) {
       let j: any;
@@ -112,10 +115,19 @@ export class AnthropicProvider implements LLMProvider {
             blocks[j.index].json += j.delta.partial_json;
           }
           break;
+        case 'message_delta':
+          if (j.delta?.stop_reason) stopReason = j.delta.stop_reason;
+          break;
+        case 'message_stop':
+          stopped = true;
+          break;
         case 'error':
-          throw new Error(j.error?.message || 'Anthropic stream error');
+          throw reportedError(j.error ?? 'stream error', res);
+        default:
+          if (j.error) throw reportedError(j.error, res);
       }
     }
+    if (!stopped && !stopReason) throw cutOff(res, req.model);
     const toolCalls: ToolCall[] = Object.values(blocks)
       .filter((b) => b.type === 'tool_use')
       .map((b) => {
@@ -127,6 +139,7 @@ export class AnthropicProvider implements LLMProvider {
         }
         return { id: b.id!, name: b.name!, args };
       });
+    if (!text.trim() && !toolCalls.length) throw emptyReply(res, req.model, stopReason);
     return { text, toolCalls };
   }
 }

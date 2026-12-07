@@ -4,6 +4,7 @@ import { AlertTriangle, Brain, ImageOff, Wrench } from 'lucide-react';
 import { db, type Message, type Project } from '../../db/schema';
 import { Markdown, Spinner, useBlobUrl } from '../../components/common';
 import { useUI } from '../../store/ui';
+import { DETAILS_SEP } from '../../lib/http';
 
 export function Thumb({ imageId, projectId, size = 'md' }: { imageId: string; projectId: string; size?: 'sm' | 'md' }) {
   const rec = useLiveQuery(() => db.images.get(imageId), [imageId], null);
@@ -117,12 +118,35 @@ function MessageViewInner({ message: m, project, streamingText, streamingThinkin
       {m.toolCalls?.map((c) => (
         <ToolCallChip key={c.id} name={c.name} args={c.args} messageId={m.id} callId={c.id} projectId={project.id} />
       ))}
-      {m.error && (
-        <div className="flex items-start gap-1.5 rounded-lg bg-red-950/40 px-2.5 py-1.5 text-xs text-red-300">
-          <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-          <span className="break-words">{m.error}</span>
-        </div>
-      )}
+      {m.error && <ErrorNote error={m.error} at={m.createdAt} />}
+    </div>
+  );
+}
+
+/** A failed step: what went wrong, what to try, and the technical details folded away. */
+function ErrorNote({ error, at }: { error: string; at: number }) {
+  const cut = error.indexOf(DETAILS_SEP);
+  const [what, ...tips] = (cut < 0 ? error : error.slice(0, cut)).split('\n\n');
+  const details = cut < 0 ? '' : error.slice(cut + DETAILS_SEP.length);
+  return (
+    <div className="flex items-start gap-1.5 rounded-lg bg-red-950/40 px-2.5 py-1.5 text-xs text-red-300">
+      <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+      <div className="min-w-0 space-y-1 break-words">
+        <div className="whitespace-pre-wrap">{what}</div>
+        {tips.map((t, i) => (
+          <div key={i} className="whitespace-pre-wrap text-red-200/80">
+            {t}
+          </div>
+        ))}
+        {details && (
+          <details className="text-[11px] text-red-200/60">
+            <summary className="w-fit cursor-pointer list-none hover:text-red-200">Details</summary>
+            <div className="mt-0.5 font-mono break-all select-text">
+              {details} · request started {new Date(at).toLocaleString()}
+            </div>
+          </details>
+        )}
+      </div>
     </div>
   );
 }

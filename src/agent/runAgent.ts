@@ -2,7 +2,7 @@ import { db, maxRetries, type GenDefaults, type ImageRecord, type Message, type 
 import { splitThinking } from '../providers/llm/textToolCalls';
 import { getSetting, addMessage, updateProject } from '../db/repo';
 import { describeSize, parseAspect, parseResolution, sizeFor } from '../lib/size';
-import { errMsg } from '../lib/http';
+import { ApiError, errMsg, errReport } from '../lib/http';
 import { getLLM } from '../providers/llm';
 import type { LLMMessage, LLMPart } from '../providers/llm/types';
 import { getImageBackend } from '../providers/image';
@@ -369,10 +369,15 @@ export async function runAgent(projectId: string, text: string, imageIds: string
       } catch (e) {
         const aborted = (e as Error).name === 'AbortError';
         const partial = live();
+        // a model that says nothing more after its tool results is done, not broken
+        if (step > 0 && e instanceof ApiError && e.code === 'empty_reply' && !partial.text && !partial.thinking) {
+          await db.messages.delete(asst.id);
+          return;
+        }
         await db.messages.update(asst.id, {
           parts: partial.text ? [{ type: 'text', text: partial.text }] : [],
           thinking: partial.thinking,
-          error: aborted ? 'Stopped.' : errMsg(e),
+          error: aborted ? 'Stopped.' : errReport(e),
         });
         return;
       } finally {
@@ -408,7 +413,8 @@ export async function runAgent(projectId: string, text: string, imageIds: string
           );
           results.push({ ...r, callId: call.id });
         } catch (e) {
-          results.push({ callId: call.id, name: call.name, content: 'Cancelled by user.', isError: true });
+          const stopped = ctrl.signal.aborted || (e as Error).name === 'AbortError';
+          results.push({ callId: call.id, name: call.name, content: stopped ? 'Cancelled by user.' : `Error: ${errMsg(e)}`, isError: true });
         }
         await db.messages.update(toolMsg.id, { toolResults: [...results] });
       }
@@ -424,7 +430,7 @@ export async function runAgent(projectId: string, text: string, imageIds: string
       }
     }
   } catch (e) {
-    await addMessage({ projectId, role: 'assistant', parts: [], error: errMsg(e) });
+    await addMessage({ projectId, role: 'assistant', parts: [], error: errReport(e) });
   } finally {
     useUI.getState().setBusy(projectId, undefined);
   }
@@ -476,12 +482,12 @@ export async function runDirect(projectId: string, text: string, imageIds: strin
         });
       } catch (e) {
         if ((e as Error).name === 'AbortError') return;
-        await addMessage({ projectId, role: 'assistant', parts: [], error: `${batch ? `${i + 1}/${prompts.length} · ${p}: ` : ''}${errMsg(e)}` });
+        await addMessage({ projectId, role: 'assistant', parts: [], error: `${batch ? `${i + 1}/${prompts.length} · ${p}: ` : ''}${errReport(e)}` });
       }
     });
     if (ctrl.signal.aborted) throw new DOMException('Aborted', 'AbortError');
   } catch (e) {
-    await addMessage({ projectId, role: 'assistant', parts: [], error: (e as Error).name === 'AbortError' ? 'Stopped.' : errMsg(e) });
+    await addMessage({ projectId, role: 'assistant', parts: [], error: (e as Error).name === 'AbortError' ? 'Stopped.' : errReport(e) });
   } finally {
     useUI.getState().setBusy(projectId, undefined);
   }

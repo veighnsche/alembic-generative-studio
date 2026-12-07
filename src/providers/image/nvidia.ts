@@ -43,7 +43,7 @@ const rejectedFields = new Map<string, Set<string>>();
 function extraForbidden(e: unknown): string[] {
   if (!(e instanceof ApiError) || e.status !== 422) return [];
   const out: string[] = [];
-  for (const obj of e.message.match(/\{[^{}]*extra_forbidden[^{}]*\}/g) ?? []) {
+  for (const obj of (e.body ?? e.message).match(/\{[^{}]*extra_forbidden[^{}]*\}/g) ?? []) {
     const field = /"loc":\["body","([^"]+)"/.exec(obj)?.[1];
     if (field && field !== 'prompt') out.push(field);
   }

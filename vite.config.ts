@@ -2,7 +2,7 @@ import { defineConfig, type Connect, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
-import { handleProxy } from './server/proxyCore';
+import { handleProxy, netCause } from './server/proxyCore';
 import { handleSync, memoryStore } from './server/syncCore';
 import { handleWsUpgrade } from './server/wsRelay';
 
@@ -75,22 +75,44 @@ function studioProxy(): Plugin {
         headers,
         body: body.length && !['GET', 'HEAD'].includes(method) ? body : undefined,
       });
-      const r = await handleProxy(request, { allowPrivate: true });
+      // the browser went away (Stop button, closed tab): stop the provider too, so a model doesn't keep
+      // generating for nobody and hold up the next request. (req's own 'close' fires once its body is read.)
+      const gone = new AbortController();
+      res.on('close', () => {
+        if (!res.writableFinished) gone.abort();
+      });
+      const r = await handleProxy(request, { allowPrivate: true, signal: gone.signal });
       res.statusCode = r.status;
       r.headers.forEach((v, k) => res.setHeader(k, v));
       if (r.body) {
         const reader = r.body.getReader();
-        req.on('close', () => reader.cancel().catch(() => {}));
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          res.write(value);
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            res.write(value);
+          }
+        } catch (e) {
+          if (gone.signal.aborted) return void res.end();
+          // the provider broke off mid-answer: tell the page why instead of just ending the stream
+          const c = netCause(e);
+          const why = `The connection between the app server and ${new URL(request.url).searchParams.get('url')?.split('?')[0]} broke mid-reply: ${c.message}${c.code ? ` (${c.code})` : ''}`;
+          if (String(r.headers.get('content-type')).includes('event-stream')) {
+            res.end(`\n\ndata: ${JSON.stringify({ error: { message: why, code: c.code } })}\n\n`);
+          } else {
+            res.destroy(new Error(why));
+          }
+          return;
         }
       }
       res.end();
     } catch (e) {
-      if (!res.headersSent) res.statusCode = 502;
-      res.end(`Proxy error: ${(e as Error).message}`);
+      const c = netCause(e);
+      if (res.headersSent) return void res.destroy();
+      res.statusCode = 502;
+      res.setHeader('content-type', 'application/json');
+      res.setHeader('x-alembic-proxy', 'error');
+      res.end(JSON.stringify({ error: { message: `Proxy error: ${c.message}`, code: c.code } }));
     }
   };
   return {

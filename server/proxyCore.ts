@@ -3,6 +3,10 @@
  * Used by the Vite dev/preview server (start.bat) and by the Vercel function in api/proxy.ts.
  * Request: <origin>/api/proxy?url=<encoded target URL>; method, headers and body are forwarded.
  * Nothing is stored or logged.
+ *
+ * Every answer carries x-alembic-proxy: "upstream" when it is the provider's own (relayed), "error" when the
+ * proxy itself failed (JSON {error:{message, code}}). An answer without it never reached this code (a login
+ * gate or gateway in front of the app), which the browser side uses to say where a failure happened.
  */
 
 const DROP_REQ = new Set([
@@ -31,21 +35,42 @@ function isPrivateHost(h: string): boolean {
   return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
 }
 
-export async function handleProxy(req: Request, opts: { allowPrivate: boolean }): Promise<Response> {
+/** The proxy's own failure, in the shape the browser side reads (src/lib/http.ts). */
+function proxyFail(status: number, message: string, code?: string): Response {
+  return new Response(JSON.stringify({ error: { message, ...(code ? { code } : {}) } }), {
+    status,
+    headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-alembic-proxy': 'error' },
+  });
+}
+
+/** The most specific cause of a failed fetch: undici wraps the socket error in `cause`, sometimes twice. */
+export function netCause(e: unknown): { code?: string; message: string } {
+  let cur: any = e;
+  let code: string | undefined;
+  let message = (e as Error)?.message ?? String(e);
+  for (let i = 0; cur && i < 4; i++) {
+    if (cur.code && typeof cur.code === 'string') code = cur.code;
+    if (cur.message && cur !== e) message = cur.message;
+    cur = cur.cause;
+  }
+  return { code, message };
+}
+
+export async function handleProxy(req: Request, opts: { allowPrivate: boolean; signal?: AbortSignal }): Promise<Response> {
   const u = new URL(req.url);
-  if (u.searchParams.has('health')) return new Response('ok', { headers: { 'content-type': 'text/plain', 'cache-control': 'no-store' } });
+  if (u.searchParams.has('health')) return new Response('ok', { headers: { 'content-type': 'text/plain', 'cache-control': 'no-store', 'x-alembic-proxy': 'self' } });
 
   const target = u.searchParams.get('url');
-  if (!target) return new Response('Missing ?url=', { status: 400 });
+  if (!target) return proxyFail(400, 'Missing ?url=');
   let t: URL;
   try {
     t = new URL(target);
   } catch {
-    return new Response('Invalid url', { status: 400 });
+    return proxyFail(400, `Invalid url: ${target.slice(0, 200)}`);
   }
-  if (t.protocol !== 'https:' && t.protocol !== 'http:') return new Response('Only http(s) targets are allowed', { status: 400 });
+  if (t.protocol !== 'https:' && t.protocol !== 'http:') return proxyFail(400, 'Only http(s) targets are allowed');
   if (!opts.allowPrivate && isPrivateHost(t.hostname)) {
-    return new Response('This proxy cannot reach private/local addresses. Connect to local servers directly or run the app locally.', { status: 403 });
+    return proxyFail(403, 'This proxy cannot reach private/local addresses. Connect to local servers directly or run the app locally.', 'PRIVATE');
   }
 
   const headers = new Headers();
@@ -63,9 +88,11 @@ export async function handleProxy(req: Request, opts: { allowPrivate: boolean })
       headers,
       body: hasBody ? await req.arrayBuffer() : undefined,
       redirect: 'follow',
+      signal: opts.signal,
     });
   } catch (e) {
-    return new Response(`Proxy could not reach ${t.origin}: ${(e as Error).message}`, { status: 502 });
+    const c = netCause(e);
+    return proxyFail(502, `Proxy could not reach ${t.origin}: ${c.message}${c.code ? ` (${c.code})` : ''}`, c.code);
   }
 
   const out = new Headers();
@@ -73,5 +100,6 @@ export async function handleProxy(req: Request, opts: { allowPrivate: boolean })
     if (!DROP_RES.has(k.toLowerCase())) out.set(k, v);
   });
   out.set('cache-control', 'no-store');
+  out.set('x-alembic-proxy', 'upstream');
   return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: out });
 }
