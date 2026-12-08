@@ -30,7 +30,7 @@ export function systemPrompt(
     minimalTools?: boolean;
     canUpscale: boolean;
     rec?: Recommended & { model: string };
-    /** switched-on presets, and the saved characters that are not switched on */
+    /** switched-on presets, and the saved characters that are not switched on but that the user named */
     presets?: { style?: Preset; characters: Preset[]; saved: Preset[] };
   } = { canEdit: true, canUpscale: true },
 ): string {
@@ -169,7 +169,7 @@ export function systemPrompt(
     );
   }
   if (pr?.saved.length) {
-    lines.push('', 'Saved character presets that are not switched on (reuse their text verbatim for consistency when the user mentions them by name):');
+    lines.push('', 'Saved character presets the user named in this chat. They are NOT switched on: use one only where the user asks for that character by name, then reuse its text verbatim for consistency. Never add them to other images:');
     for (const c of pr.saved.slice(0, 20)) lines.push(`- ${c.name}: ${c.prompt}`);
   }
   if (project.notes?.trim()) lines.push('', 'Project brief from the user:', project.notes.trim());

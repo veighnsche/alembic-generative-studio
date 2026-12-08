@@ -302,6 +302,22 @@ const num = (v: any) => (v === undefined || v === null || v === '' || isNaN(Numb
 const clamp = (v: number | undefined, lo: number, hi: number) => (v === undefined ? undefined : Math.max(lo, Math.min(hi, Math.round(v))));
 
 /** Sends the user's message and runs the tool loop until the model stops calling tools. */
+/** Everything the user wrote in this chat, lower-cased. */
+function userText(history: LLMMessage[]): string {
+  return history
+    .flatMap((m) => (m.role === 'user' ? m.content.map((p) => (p.type === 'text' ? p.text : '')) : []))
+    .join('\n')
+    .toLowerCase();
+}
+
+/** Whether a name appears as a whole word or phrase in lower-cased text. */
+function namedIn(text: string, name: string): boolean {
+  const n = name.trim().toLowerCase();
+  if (!n) return false;
+  const esc = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${esc}($|[^\\p{L}\\p{N}])`, 'u').test(text);
+}
+
 export async function runAgent(projectId: string, text: string, imageIds: string[], references = false, pose?: string) {
   const ui = useUI.getState();
   if (ui.busy[projectId]) return;
@@ -348,7 +364,12 @@ export async function runAgent(projectId: string, text: string, imageIds: string
       const canUpscale = caps && !minimalTools ? !!(await resolveSlot(project, 'upscale')) : false;
       const rec = caps?.steps ? await recommendedFor(project).catch(() => undefined) : undefined;
       const act = await activePresets(project);
-      const presets = { ...act, saved: (await listPresets('character')).filter((c) => !act.characters.some((a) => a.id === c.id)) };
+      // characters that are switched off are only offered when the user names them, or the model picks one on its own
+      const said = userText(history);
+      const presets = {
+        ...act,
+        saved: (await listPresets('character')).filter((c) => !act.characters.some((a) => a.id === c.id) && namedIn(said, c.name)),
+      };
       const base = await getSetting<string>(ASSISTANT_PROMPT_KEY);
       try {
         res = await llm.chat({
