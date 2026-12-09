@@ -346,7 +346,7 @@ export function ConnectionDialog({ conn, onClose }: { conn?: Connection; onClose
               </div>
               <p className="text-xs text-muted">
                 Paste workflows exported with "Save (API format)". Placeholders as string values:{' '}
-                {'{{prompt}} {{negative}} {{seed}} {{width}} {{height}} {{steps}} {{cfg}} {{sampler}} {{scheduler}} {{model}} {{count}} {{denoise}} {{image}} {{mask}} {{scale}}'}. Leave
+                {'{{prompt}} {{negative}} {{seed}} {{width}} {{height}} {{steps}} {{cfg}} {{sampler}} {{scheduler}} {{model}} {{count}} {{denoise}} {{image}} {{mask}} {{scale}} {{lora}} {{loraStrength}}'}. With {'{{lora}}'} in a workflow, the generation settings get a LoRA picker (no LoRA picked = strength 0). Leave
                 empty for the built-in workflow.
               </p>
               {(['txt2img', 'img2img', 'inpaint', 'upscale'] as const).map((k) => (

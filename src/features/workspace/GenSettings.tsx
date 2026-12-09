@@ -34,6 +34,8 @@ export function GenSettings({ project, onClose }: { project: Project; onClose: (
   const d = project.defaults;
   const [caps, setCaps] = useState<BackendCapabilities>();
   const [samplers, setSamplers] = useState<string[]>([]);
+  /** LoRA files; undefined = no image model of this project has a workflow with {{lora}}, so no LoRA picker */
+  const [loras, setLoras] = useState<string[]>();
   const set = (p: Partial<GenDefaults>) => updateProject(project.id, { defaults: { ...d, ...p } });
   // current aspect / tier, derived from the stored pixel size (also covers sizes set by the assistant)
   const cur = presetOf(d.width, d.height, ASPECTS);
@@ -51,6 +53,26 @@ export function GenSettings({ project, onClose }: { project: Project; onClose: (
       if (b.listSamplers) b.listSamplers().then(setSamplers).catch(() => setSamplers([]));
     })();
   }, [project.imageConnId]);
+
+  // a LoRA picker only when a ComfyUI workflow of the Generate, img2img or Edit model has a {{lora}} placeholder
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const ids = [...new Set([project.imageConnId, project.img2imgConnId, project.editConnId].filter(Boolean))] as string[];
+      for (const conn of await db.connections.bulkGet(ids)) {
+        if (!conn?.imageApi) continue;
+        const b = getImageBackend(conn);
+        if (!b.capabilities.lora || !b.listLoras) continue;
+        const list = await b.listLoras().catch(() => [] as string[]);
+        if (live) setLoras(list);
+        return;
+      }
+      if (live) setLoras(undefined);
+    })();
+    return () => {
+      live = false;
+    };
+  }, [project.imageConnId, project.img2imgConnId, project.editConnId]);
 
   return (
     <div className="absolute top-12 right-3 left-3 z-40 max-h-[calc(100dvh-4rem)] overflow-y-auto rounded-xl sm:right-auto sm:w-[380px] border border-line bg-panel p-4 shadow-2xl">
@@ -193,6 +215,36 @@ export function GenSettings({ project, onClose }: { project: Project; onClose: (
               ))}
             </datalist>
           </Field>
+        )}
+        {loras && (
+          <div className="space-y-2">
+            <Field label="LoRA">
+              <select className="input py-1" value={d.lora ?? ''} onChange={(e) => set({ lora: e.target.value || undefined })}>
+                <option value="">None</option>
+                {d.lora && !loras.includes(d.lora) && <option value={d.lora}>{d.lora} (not found on the server)</option>}
+                {loras.map((l) => (
+                  <option key={l} value={l}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {d.lora ? (
+              <Field label={`LoRA strength: ${(d.loraStrength ?? 1).toFixed(2)}`}>
+                <input
+                  type="range"
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  value={d.loraStrength ?? 1}
+                  onChange={(e) => set({ loraStrength: +e.target.value })}
+                  className="w-full accent-violet-500"
+                />
+              </Field>
+            ) : (
+              <p className="text-[11px] text-muted">No LoRA: the workflow's LoRA runs at strength 0.</p>
+            )}
+          </div>
         )}
         <div className="rounded-lg border border-line p-3">
           <label className="flex items-center gap-2 text-sm">

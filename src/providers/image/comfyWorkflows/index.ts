@@ -4,7 +4,8 @@
  * placeholders inside longer strings are replaced textually.
  *
  * Placeholders: prompt, negative, seed, width, height, steps, cfg, sampler,
- * scheduler, model, count, denoise, image, mask, scale
+ * scheduler, model, count, denoise, image, mask, scale, lora, loraStrength
+ * (custom workflows only: lora is the LoRA file, loraStrength 0 when none is picked)
  */
 export type Workflow = Record<string, { class_type: string; inputs: Record<string, any> }>;
 
@@ -83,4 +84,23 @@ export function fillWorkflow(wf: Workflow, vars: Record<string, any>): Workflow 
     return v;
   };
   return sub(structuredClone(wf));
+}
+
+/** The workflow loads a LoRA picked in the app. */
+export const usesLora = (wf: Workflow | string | undefined) => !!wf && (typeof wf === 'string' ? wf : JSON.stringify(wf)).includes('{{lora}}');
+
+/**
+ * Takes out the loader nodes whose LoRA is {{lora}} and connects whatever used them to the loader's own inputs
+ * (LoraLoader / LoraLoaderModelOnly: output 0 is the model, output 1 the CLIP). For when no LoRA file exists to fill in.
+ */
+export function bypassLoras(wf: Workflow): Workflow {
+  const out = structuredClone(wf);
+  for (const [id, node] of Object.entries(out)) {
+    if (!Object.values(node.inputs).includes('{{lora}}') || !('model' in node.inputs)) continue;
+    const from = [node.inputs.model, node.inputs.clip];
+    delete out[id];
+    for (const other of Object.values(out))
+      for (const [k, v] of Object.entries(other.inputs)) if (Array.isArray(v) && v[0] === id && from[v[1]] !== undefined) other.inputs[k] = from[v[1]];
+  }
+  return out;
 }

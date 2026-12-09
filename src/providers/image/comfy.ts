@@ -5,10 +5,23 @@ import { uid } from '../../lib/id';
 import { isOwnHost } from '../../lib/ownHost';
 import { imageSize, toPng } from '../../lib/image';
 import type { BackendCapabilities, GenContext, GenImage, GenParams, ImageBackend, Img2ImgParams, UpscaleOptions } from './types';
-import { fillWorkflow, IMG2IMG, INPAINT, TXT2IMG, UPSCALE_MODEL, UPSCALE_SIMPLE, type Workflow } from './comfyWorkflows';
+import { bypassLoras, fillWorkflow, IMG2IMG, INPAINT, TXT2IMG, UPSCALE_MODEL, UPSCALE_SIMPLE, usesLora, type Workflow } from './comfyWorkflows';
 
 /** Model list entry for custom workflows that have the model written into their JSON. */
 const WORKFLOW_MODEL = '(model set in workflow)';
+
+const COMFY_CAPS: BackendCapabilities = {
+  img2img: true,
+  inpaint: true,
+  upscale: true,
+  interrogate: false,
+  negative: true,
+  steps: true,
+  samplers: true,
+  seed: true,
+  denoise: true,
+  promptStyle: 'tags',
+};
 
 /**
  * ComfyUI via its HTTP API. Uses built-in default workflows (checkpoint + KSampler)
@@ -18,18 +31,9 @@ export class ComfyBackend implements ImageBackend {
   private clientId = uid(12);
   constructor(private conn: Connection) {}
 
-  readonly capabilities: BackendCapabilities = {
-    img2img: true,
-    inpaint: true,
-    upscale: true,
-    interrogate: false,
-    negative: true,
-    steps: true,
-    samplers: true,
-    seed: true,
-    denoise: true,
-    promptStyle: 'tags',
-  };
+  get capabilities(): BackendCapabilities {
+    return { ...COMFY_CAPS, lora: (['txt2img', 'img2img', 'inpaint'] as const).some((k) => usesLora(this.custom(k))) };
+  }
 
   private get base() {
     return trimUrl(this.conn.baseUrl || 'http://127.0.0.1:8188');
@@ -92,6 +96,22 @@ export class ComfyBackend implements ImageBackend {
   async listSamplers(): Promise<string[]> {
     const req = await this.objectInfo('KSampler');
     return req.sampler_name?.[0] ?? [];
+  }
+
+  async listLoras(): Promise<string[]> {
+    const req = await this.objectInfo('LoraLoader');
+    return req.lora_name?.[0] ?? [];
+  }
+
+  /**
+   * Fills {{lora}} / {{loraStrength}}. With no LoRA picked the strength is 0, and the loader still gets an installed
+   * file so ComfyUI accepts the workflow; with no LoRA files at all, the loader is taken out of the workflow.
+   */
+  private async withLora(wf: Workflow, p: GenParams, vars: Record<string, any>): Promise<Workflow> {
+    if (!usesLora(wf)) return wf;
+    vars.loraStrength = vars.lora_strength = p.lora ? (p.loraStrength ?? 1) : 0;
+    vars.lora = p.lora || (await this.listLoras().catch(() => []))[0] || '';
+    return vars.lora ? wf : bypassLoras(wf);
   }
 
   private async upload(blob: Blob, name: string): Promise<string> {
@@ -231,7 +251,8 @@ export class ComfyBackend implements ImageBackend {
 
   async txt2img(p: GenParams, ctx?: GenContext): Promise<GenImage[]> {
     const { seed, vars } = await this.vars(p);
-    const blobs = await this.execute(fillWorkflow(this.modelWorkflow('txt2img', vars.model), vars), ctx);
+    const wf = await this.withLora(this.modelWorkflow('txt2img', vars.model), p, vars);
+    const blobs = await this.execute(fillWorkflow(wf, vars), ctx);
     return blobs.map((blob, i) => ({ blob, seed: seed + i }));
   }
 
@@ -247,7 +268,8 @@ export class ComfyBackend implements ImageBackend {
       vars.mask = await this.upload(await toPng(p.mask, size.width, size.height), `studio-mask-${uid()}.png`);
       kind = 'inpaint';
     }
-    const blobs = await this.execute(fillWorkflow(this.modelWorkflow(kind, vars.model), vars), ctx);
+    const wf = await this.withLora(this.modelWorkflow(kind, vars.model), p, vars);
+    const blobs = await this.execute(fillWorkflow(wf, vars), ctx);
     return blobs.map((blob, i) => ({ blob, seed: seed + i }));
   }
 

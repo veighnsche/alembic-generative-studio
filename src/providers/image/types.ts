@@ -11,6 +11,10 @@ export interface GenParams {
   model?: string;
   /** pose skeleton (OpenPose image) for ControlNet, on backends with capabilities.pose */
   pose?: Blob;
+  /** LoRA file, on backends with capabilities.lora; unset = none (its strength goes to 0) */
+  lora?: string;
+  /** LoRA strength when a LoRA is set (default 1) */
+  loraStrength?: number;
 }
 
 export interface Img2ImgParams extends GenParams {
@@ -48,6 +52,8 @@ export interface BackendCapabilities {
   promptStyle: 'natural' | 'tags';
   /** takes an OpenPose skeleton through ControlNet (GenParams.pose) */
   pose?: boolean;
+  /** takes a LoRA (GenParams.lora): a ComfyUI workflow with a {{lora}} placeholder */
+  lora?: boolean;
 }
 
 /** What a model is good for, when the provider says so (NanoGPT/OpenRouter catalogue metadata). */
@@ -95,6 +101,8 @@ export interface ImageBackend {
   /** upscaler names for the Upscale slot (A1111 upscalers, ComfyUI upscale models) */
   listUpscalers?(): Promise<string[]>;
   listSamplers?(): Promise<string[]>;
+  /** LoRA files, on backends with capabilities.lora */
+  listLoras?(): Promise<string[]>;
   /** recommended steps / CFG / sampler and limits the provider publishes for a model (ArliAI) */
   modelDefaults?(model: string): Promise<import('../../lib/recommended').ProviderDefaults | undefined>;
 }

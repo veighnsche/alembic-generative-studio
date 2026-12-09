@@ -38,6 +38,10 @@ export interface GenDefaults {
   poseFit?: boolean;
   /** steps / CFG for the img2img and Edit models (their models often want other values than the txt2img model); unset = steps/cfg above */
   sampling?: Partial<Record<'img2img' | 'edit', { steps: number; cfg: number }>>;
+  /** LoRA for ComfyUI workflows with a {{lora}} placeholder; unset = none (strength 0) */
+  lora?: string;
+  /** strength of that LoRA (default 1) */
+  loraStrength?: number;
 }
 
 export type SpriteMode = 'manual' | 'same' | 'auto';
