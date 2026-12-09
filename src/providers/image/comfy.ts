@@ -158,15 +158,25 @@ export class ComfyBackend implements ImageBackend {
         signal: ctx?.signal,
       });
       const id = r.prompt_id;
-      const onAbort = () => fetch(this.u(`/interrupt`), { method: 'POST', headers: this.headers() }).catch(() => {});
+      // cancel only this job: drop it from the queue, or stop it if it is the one running (a bare /interrupt stops whatever runs)
+      const onAbort = () => void this.cancel(id);
       ctx?.signal?.addEventListener('abort', onAbort);
       try {
+        let polls = 0;
         while (true) {
           if (ctx?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
           await sleep(1000);
-          const h = await apiJson<any>(this.u(`/history/${id}`), { headers: this.headers(false) });
-          const entry = h[id];
-          if (!entry) continue;
+          let entry = await this.historyEntry(id);
+          if (!entry) {
+            // not finished yet: fine while it waits or runs in ComfyUI's queue, but a restart, a crash or a cleared queue
+            // drops the job without a trace, and waiting for it would never end
+            if (++polls % 5 || (await this.queueState(id))) continue;
+            entry = await this.historyEntry(id); // it may have finished between the two requests
+            if (!entry)
+              throw new Error(
+                'ComfyUI lost this job: it is neither in its queue nor in its history. ComfyUI probably restarted or crashed (often out of GPU memory, e.g. while another app uses the GPU), or its queue was cleared. Generate again; if it repeats, check the ComfyUI console.',
+              );
+          }
           if (entry.status?.status_str === 'error') {
             const msg = entry.status.messages?.find((m: any) => m[0] === 'execution_error')?.[1];
             throw new Error(`ComfyUI error: ${msg?.exception_message ?? 'execution failed'}`);
@@ -192,6 +202,30 @@ export class ComfyBackend implements ImageBackend {
       }
     } finally {
       ws?.close();
+    }
+  }
+
+  private async historyEntry(id: string): Promise<any> {
+    return (await apiJson<any>(this.u(`/history/${id}`), { headers: this.headers(false) }))[id];
+  }
+
+  /** Where a job is in ComfyUI's queue: running, pending, or undefined when it is not there. */
+  private async queueState(id: string): Promise<'running' | 'pending' | undefined> {
+    const q = await apiJson<{ queue_running?: any[][]; queue_pending?: any[][] }>(this.u(`/queue`), { headers: this.headers(false) });
+    if (q.queue_running?.some((j) => j[1] === id)) return 'running';
+    if (q.queue_pending?.some((j) => j[1] === id)) return 'pending';
+    return undefined;
+  }
+
+  /** Stops one job: removes it from the queue while it waits, interrupts it while it runs. */
+  private async cancel(id: string): Promise<void> {
+    try {
+      const state = await this.queueState(id);
+      if (state === 'pending') await apiFetch(this.u(`/queue`), { method: 'POST', headers: this.headers(), body: JSON.stringify({ delete: [id] }) });
+      // newer ComfyUI interrupts only this prompt; older versions ignore the body and stop the running one, which is this one
+      else if (state === 'running') await apiFetch(this.u(`/interrupt`), { method: 'POST', headers: this.headers(), body: JSON.stringify({ prompt_id: id }) });
+    } catch {
+      /* best effort: the wait loop ends on the abort either way */
     }
   }
 
