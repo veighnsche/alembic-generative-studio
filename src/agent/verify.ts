@@ -229,9 +229,9 @@ async function checkAll(project: Project, imgs: ImageRecord[], request: string, 
   }
 }
 
-/** references = character reference mode, which always compares (it needs the chat model anyway) */
-async function canCheck(project: Project, references?: string[]): Promise<boolean> {
-  if (!references?.length && !verifyEnabled(project.defaults)) return false;
+/** The AI check (in reference mode: the comparison with the reference) runs only when it is switched on and a chat model is set. */
+async function canCheck(project: Project): Promise<boolean> {
+  if (!verifyEnabled(project.defaults)) return false;
   const c = project.llmConnId ? await db.connections.get(project.llmConnId) : undefined;
   return !!c?.chatApi;
 }
@@ -279,13 +279,14 @@ export async function generateChecked(
   let settingsNote = '';
   // reference mode keeps the full character description and adds what came out different, instead of letting the checker rewrite the prompt
   const corrections: string[] = [];
-  const checked = await canCheck(project, refs);
+  const checked = await canCheck(project);
   let prompt = params.prompt;
   const good: ImageRecord[] = [];
   const rejected: ImageRecord[] = [];
   let retries = 0;
   let lastIssues: string[] = [];
   let skipped: string | undefined;
+  let checkFailed = false;
   while (true) {
     const need = count - good.length;
     const imgs = opts?.sendImages?.length
@@ -296,6 +297,8 @@ export async function generateChecked(
     lastIssues = [];
     let fixed: string | undefined;
     let mangled = false;
+    // failures where the check itself could not run (reference mode counts those as failures, it can't confirm the character)
+    let unjudged = 0;
     for (const { img, res } of results) {
       if (res.ok) {
         good.push(img);
@@ -304,6 +307,7 @@ export async function generateChecked(
       else {
         rejected.push(img);
         lastIssues.push(res.issues);
+        if (res.skipped) unjudged++;
         if (res.artefacts) mangled = true;
         // a broken render (mush, noise, melted) says nothing about the prompt: retry it unchanged instead of rewriting it
         else {
@@ -315,6 +319,11 @@ export async function generateChecked(
     }
     // stop when everything passed, the retry budget is used up, or this round had no failures (provider just returned fewer images)
     if (good.length >= count || retries >= (refs?.length ? refRetries(project.defaults) : maxRetries(project.defaults)) || signal?.aborted || !lastIssues.length) break;
+    // nothing was actually judged wrong: the comparison failed to run, and another generation would only fail it again
+    if (unjudged === lastIssues.length) {
+      checkFailed = true;
+      break;
+    }
     retries++;
     // mangled images usually mean wrong CFG/steps for this model: switch to the recommended values once
     if (mangled && !settingsNote) {
@@ -336,7 +345,9 @@ export async function generateChecked(
   // nothing passed: still hand back the latest attempt so the user sees something
   const images = good.length ? good : rejected.slice(-count);
   if (checked) afterGenerate(project.id, images.filter((i) => i.params?.sprite));
-  const summary = summarize(count, good, rejected, retries, lastIssues, skipped, checked) + settingsNote;
+  const summary = checkFailed
+    ? ` — the AI check could not run (${skipped}), so the image was not confirmed and no retries were made. Fix the chat model's connection, then ask again.${settingsNote}`
+    : summarize(count, good, rejected, retries, lastIssues, skipped, checked) + settingsNote;
   return {
     images,
     rejected: rejected.filter((r) => !images.includes(r)),

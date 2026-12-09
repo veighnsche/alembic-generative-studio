@@ -60,7 +60,7 @@ async function buildHistory(messages: Message[]): Promise<LLMMessage[]> {
       if (m.references && refIds.length)
         content.push({
           type: 'text',
-          text: `(The attached image(s) ${refIds.map((id) => `[image:${id}]`).join(', ')} are CHARACTER REFERENCES. Do not edit them. Create new images with generate_image or generate_batch and pass reference_image_ids; write the prompt for the new scene, pose and composition only, the tool adds a detailed description of the character, sends the reference image along when the image model takes reference images, and compares every result with the reference.)`,
+          text: `(The attached image(s) ${refIds.map((id) => `[image:${id}]`).join(', ')} are CHARACTER REFERENCES. Do not edit them. Create new images with generate_image or generate_batch and pass reference_image_ids; write the prompt for the new scene, pose and composition only, the tool adds a detailed description of the character, sends the reference image along when the image model takes reference images, and, when the AI check is on, compares every result with the reference.)`,
         });
       if (content.length) out.push({ role: 'user', content });
     } else if (m.role === 'assistant') {

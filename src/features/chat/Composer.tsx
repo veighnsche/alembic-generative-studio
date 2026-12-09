@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Accessibility, ArrowUp, Bot, Brush, ChevronDown, ChevronRight, ImageIcon, ImagePlus, Images, ListOrdered, Palette, Paperclip, Square, UserRound, Wand2, X } from 'lucide-react';
 import { ActivePresetChips, PresetMenu } from './PresetMenu';
-import { db, maxRetries, refRetries, refTolerance, type ImageSlot } from '../../db/schema';
+import { db, maxRetries, refRetries, refTolerance, verifyEnabled, type ImageSlot } from '../../db/schema';
 import type { Project } from '../../db/schema';
 import { saveImage, updateProject } from '../../db/repo';
 import { runAgent, runDirect } from '../../agent/runAgent';
@@ -41,6 +41,9 @@ export function Composer({ project }: { project: Project }) {
   const poseId = useUI((s) => s.poses[project.id]);
   // which model would get the reference images (re-checked when the models or the option change)
   const [refInfo, setRefInfo] = useState<Awaited<ReturnType<typeof referenceMode>>>();
+  const refCheckNote = verifyEnabled(project.defaults)
+    ? 'Each result is compared with the reference and regenerated until it matches.'
+    : 'The AI check is off, so results are not compared with the reference (switch it on in the generation settings to compare and retry).';
   const refOn = attachAs === 'reference' && attachments.length > 0;
   useEffect(() => {
     if (!refOn) return;
@@ -158,7 +161,7 @@ export function Composer({ project }: { project: Project }) {
                 <UserRound size={12} /> Character reference
               </button>
             </div>
-            {attachAs === 'reference' && <RefLimits project={project} />}
+            {attachAs === 'reference' && verifyEnabled(project.defaults) && <RefLimits project={project} />}
             {attachAs === 'reference' && (
               <label className="flex items-center gap-1.5 text-[11px] text-zinc-300" title="Models like Nano Banana, Qwen Image Edit, FLUX.2 or GPT Image keep a character much more faithfully when they see it">
                 <input type="checkbox" checked={project.defaults.refImages !== false} onChange={(e) => void updateProject(project.id, { defaults: { ...project.defaults, refImages: e.target.checked } })} />
@@ -173,8 +176,8 @@ export function Composer({ project }: { project: Project }) {
             <p className="text-[11px] leading-snug text-muted">
               {attachAs === 'reference'
                 ? refInfo?.sendImages
-                  ? `The model sees the reference as a guide for the character and draws a new scene from what you write (not img2img: the composition is not carried over). Each result is compared with the reference and regenerated until it matches.`
-                  : `The character is described in detail and drawn from text in the scene you write (txt2img, not img2img). Each result is compared with the reference and regenerated until it matches.${project.defaults.refImages !== false ? ' For a closer match, pick a Generate or Edit model that takes reference images (Nano Banana, Qwen Image Edit, FLUX.2, GPT Image).' : ''}`
+                  ? `The model sees the reference as a guide for the character and draws a new scene from what you write (not img2img: the composition is not carried over). ${refCheckNote}`
+                  : `The character is described in detail and drawn from text in the scene you write (txt2img, not img2img). ${refCheckNote}${project.defaults.refImages !== false ? ' For a closer match, pick a Generate or Edit model that takes reference images (Nano Banana, Qwen Image Edit, FLUX.2, GPT Image).' : ''}`
                 : mode === 'direct'
                   ? 'The first attached image is changed with your prompt (img2img).'
                   : 'The assistant can edit the attached images or use them as context.'}

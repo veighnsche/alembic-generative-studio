@@ -138,7 +138,7 @@ export async function referenceMode(project: Project): Promise<{ sendImages: boo
 
 /**
  * Character reference mode: the reference is never used as an img2img canvas. Its character is described in detail and drawn
- * in the new scene, and every result is compared with the reference until it matches (or the retry limit is hit).
+ * in the new scene. With the AI check on, every result is compared with the reference until it matches (or the retry limit is hit).
  * When a model takes reference images (and the option is on), the reference goes along as an identity guide; otherwise text only.
  */
 export async function generateFromReference(
