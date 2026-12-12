@@ -138,7 +138,7 @@ export interface Message {
   /** assistant message: size of the chat after this reply, in tokens. used = counted by the provider where it does, estimate = our own guess for the same */
   context?: { used: number; estimate: number };
   /** summary of older messages: the model reads this instead of everything before keepFrom (a createdAt) */
-  compact?: { keepFrom: number; request?: string; count: number; before?: number; after?: number };
+  compact?: { keepFrom: number; request?: string; images?: string; count: number; before?: number; after?: number };
   createdAt: number;
 }
 

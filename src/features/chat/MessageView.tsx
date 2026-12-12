@@ -139,7 +139,9 @@ function CompactNote({ message: m }: { message: Message }) {
       </summary>
       <div className="mt-2 rounded-lg border border-line bg-panel2 px-3 py-2 leading-relaxed text-zinc-300">
         <div className="mb-1 text-muted">The assistant reads this summary instead of the {c.count} oldest messages:</div>
-        <div className="max-h-72 overflow-y-auto whitespace-pre-wrap">{m.parts.map((p) => (p.type === 'text' ? p.text : '')).join('')}</div>
+        <div className="max-h-72 overflow-y-auto whitespace-pre-wrap">{m.parts.map((p) => (p.type === 'text' ? p.text : '')).join('')}
+          {c.images && `\n\n${c.images}`}
+        </div>
       </div>
     </details>
   );
