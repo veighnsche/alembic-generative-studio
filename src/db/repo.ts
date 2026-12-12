@@ -120,8 +120,11 @@ export async function deleteImages(ids: string[]) {
   }
 }
 
+let lastMessageAt = 0;
 export async function addMessage(m: Omit<Message, 'id' | 'createdAt'> & { createdAt?: number }): Promise<Message> {
-  const msg: Message = { id: uid(), createdAt: Date.now(), ...m };
+  // the chat is sorted by time: two messages in the same millisecond would swap places at random
+  lastMessageAt = Math.max(Date.now(), lastMessageAt + 1);
+  const msg: Message = { id: uid(), createdAt: lastMessageAt, ...m };
   await db.messages.add(msg);
   await db.projects.update(m.projectId, { updatedAt: Date.now() });
   return msg;

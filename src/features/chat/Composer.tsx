@@ -1,20 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Accessibility, ArrowUp, Bot, Brush, ChevronDown, ChevronRight, ImageIcon, ImagePlus, Images, ListOrdered, Palette, Paperclip, Square, UserRound, Wand2, X } from 'lucide-react';
+import { Accessibility, ArrowUp, Bot, Brush, ChevronDown, ChevronRight, Clock, ImageIcon, ImagePlus, Images, ListOrdered, Palette, Paperclip, Pencil, Square, UserRound, Wand2, X } from 'lucide-react';
 import { ActivePresetChips, PresetMenu } from './PresetMenu';
 import { db, maxRetries, refRetries, refTolerance, verifyEnabled, type ImageSlot } from '../../db/schema';
 import type { Project } from '../../db/schema';
 import { saveImage, updateProject } from '../../db/repo';
-import { runAgent, runDirect } from '../../agent/runAgent';
+import { sendMessage, sendQueued } from '../../agent/queue';
 import { referenceMode } from '../../agent/reference';
 import { importPoseFile } from '../../agent/pose';
-import { useUI } from '../../store/ui';
+import { useUI, type QueuedMessage } from '../../store/ui';
 import { errMsg } from '../../lib/http';
 import { Thumb } from './MessageView';
 import { ModelPicker } from './ModelPicker';
 import { RecommendedHint } from '../workspace/RecommendedHint';
 
 const EMPTY: string[] = [];
+const NONE_QUEUED: QueuedMessage[] = [];
 
 export function Composer({ project }: { project: Project }) {
   const [text, setText] = useState('');
@@ -57,6 +58,7 @@ export function Composer({ project }: { project: Project }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refOn, project.id, project.imageConnId, project.imageModel, project.editConnId, project.editModel, project.defaults.refImages]);
   const busy = useUI((s) => s.busy[project.id]);
+  const queued = useUI((s) => s.queued[project.id] ?? NONE_QUEUED);
   const prefillText = useUI((s) => s.composerPrefill[project.id]);
   const { detach, clearAttachments, attach, prefill, toast } = useUI.getState();
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -102,14 +104,24 @@ export function Composer({ project }: { project: Project }) {
 
   const send = async () => {
     const t = text.trim();
-    if (busy || (!t && !attachments.length)) return;
+    if (!t && !attachments.length) return;
     if (mode === 'direct' && !t) return toast('Write a prompt for direct generation.', 'info');
     setText('');
     const imgs = [...attachments];
     clearAttachments(project.id);
     const refs = attachAs === 'reference' && imgs.length > 0;
-    if (mode === 'agent') await runAgent(project.id, t, imgs, refs, poseId);
-    else await runDirect(project.id, t, imgs, batch, refs, poseId);
+    await sendMessage(project.id, { mode, text: t, imageIds: imgs, references: refs, pose: poseId, batch });
+  };
+
+  // back into the chat box, in front of whatever is being typed there
+  const editQueued = (m: QueuedMessage) => {
+    useUI.getState().unqueue(project.id, m.id);
+    setText((cur) => [m.text, cur].filter((x) => x.trim()).join('\n'));
+    for (const id of m.imageIds) attach(project.id, id);
+    if (m.imageIds.length) setAttachAsP(m.references ? 'reference' : 'edit');
+    setModeP(m.mode);
+    if (m.mode === 'direct') setBatchP(!!m.batch);
+    ta.current?.focus();
   };
 
   const setModeP = (m: 'agent' | 'direct') => {
@@ -128,6 +140,7 @@ export function Composer({ project }: { project: Project }) {
         else void addFiles(e.dataTransfer.files);
       }}
     >
+      {!!queued.length && <Queue project={project} queued={queued} busy={!!busy} onEdit={editQueued} />}
       <ActivePresetChips project={project} />
       {poseId && <PoseChip project={project} poseId={poseId} />}
       {!!attachments.length && (
@@ -215,7 +228,7 @@ export function Composer({ project }: { project: Project }) {
               void addFiles(files);
             }
           }}
-          placeholder={attachments.length && attachAs === 'reference' ? 'Describe the new scene for this character: pose, setting, composition…' : mode === 'agent' ? 'Describe an image, or ask for changes… (lists → one image each)' : batch ? 'One prompt per line — each line becomes its own image (Shift+Enter for new line)' : 'Prompt to generate directly (no assistant)…'}
+          placeholder={busy ? (mode === 'agent' ? 'Add instructions while it works…' : 'Next prompt, generated when this run is done…') : attachments.length && attachAs === 'reference' ? 'Describe the new scene for this character: pose, setting, composition…' : mode === 'agent' ? 'Describe an image, or ask for changes… (lists → one image each)' : batch ? 'One prompt per line — each line becomes its own image (Shift+Enter for new line)' : 'Prompt to generate directly (no assistant)…'}
           className="block max-h-56 w-full resize-none bg-transparent px-3 pt-2.5 pb-1 text-sm outline-none placeholder:text-zinc-600"
         />
         <div className="flex items-center gap-1 px-2 pb-2">
@@ -248,17 +261,59 @@ export function Composer({ project }: { project: Project }) {
             </label>
           )}
           <div className="flex-1" />
-          {busy ? (
+          {busy && (
             <button className="btn" onClick={() => busy.abort()} title="Stop">
               <Square size={13} className="fill-current" /> Stop
             </button>
-          ) : (
-            <button className="btn-primary h-8 w-8 rounded-full p-0" onClick={send} disabled={!text.trim() && !attachments.length} title="Send (Enter)">
+          )}
+          {(!busy || !!text.trim() || !!attachments.length) && (
+            <button
+              className="btn-primary h-8 w-8 shrink-0 rounded-full p-0"
+              onClick={send}
+              disabled={!text.trim() && !attachments.length}
+              title={busy ? 'Queue (Enter)' : 'Send (Enter)'}
+              aria-label={busy ? 'Queue message' : 'Send message'}
+            >
               <ArrowUp size={16} />
             </button>
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Messages sent while a run is going, and those left over after it was stopped or failed. */
+function Queue({ project, queued, busy, onEdit }: { project: Project; queued: QueuedMessage[]; busy: boolean; onEdit: (m: QueuedMessage) => void }) {
+  // a direct prompt is a run of its own, so it and everything behind it wait for the current one
+  const firstDirect = queued.findIndex((m) => m.mode === 'direct');
+  return (
+    <div className="mb-2 space-y-1">
+      {queued.map((m, i) => (
+        <div key={m.id} className="flex items-center gap-2 rounded-md border border-line bg-panel2 px-2 py-1.5">
+          <Clock size={12} className="shrink-0 text-muted" />
+          {m.imageIds.map((id) => (
+            <Thumb key={id} imageId={id} projectId={project.id} size="sm" />
+          ))}
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-xs text-zinc-200" title={m.text}>
+              {m.text || 'Attached images'}
+            </div>
+            <div className="text-[11px] text-muted">{!busy ? 'Not sent yet' : firstDirect < 0 || i < firstDirect ? 'Next up' : 'Starts when this run is done'}</div>
+          </div>
+          <button className="rounded-full p-1 text-zinc-400 hover:bg-zinc-700 hover:text-white" onClick={() => onEdit(m)} aria-label="Edit queued message" title="Edit">
+            <Pencil size={12} />
+          </button>
+          <button className="rounded-full p-1 text-zinc-400 hover:bg-red-600 hover:text-white" onClick={() => useUI.getState().unqueue(project.id, m.id)} aria-label="Remove queued message" title="Remove">
+            <X size={12} />
+          </button>
+        </div>
+      ))}
+      {!busy && (
+        <button className="btn py-1 text-xs" onClick={() => void sendQueued(project.id)}>
+          <ArrowUp size={12} /> Send now
+        </button>
+      )}
     </div>
   );
 }

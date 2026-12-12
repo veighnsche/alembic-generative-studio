@@ -236,12 +236,12 @@ async function canCheck(project: Project): Promise<boolean> {
   return !!c?.chatApi;
 }
 
-function summarize(count: number, good: ImageRecord[], rejected: ImageRecord[], retries: number, lastIssues: string[], skipped: string | undefined, checked: boolean) {
+function summarize(count: number, good: ImageRecord[], rejected: ImageRecord[], retries: number, lastIssues: string[], skipped: string | undefined, checked: boolean, paused = false) {
   if (!checked) return '';
   if (skipped && !rejected.length) return ` (automatic check skipped: ${skipped})`;
   const parts: string[] = [];
   if (good.length >= count) parts.push(`all passed the AI check${retries ? ` after ${retries} retr${retries === 1 ? 'y' : 'ies'}` : ''}`);
-  else parts.push(`${good.length}/${count} passed the AI check after ${retries} retr${retries === 1 ? 'y' : 'ies'} (limit reached)`);
+  else parts.push(`${good.length}/${count} passed the AI check after ${retries} retr${retries === 1 ? 'y' : 'ies'} (${paused ? 'no more retries: the user sent a new message' : 'limit reached'})`);
   if (lastIssues.length && good.length < count) parts.push(`remaining issues: ${[...new Set(lastIssues)].join('; ')}`);
   return ` — ${parts.join('; ')}`;
 }
@@ -265,6 +265,8 @@ export async function generateChecked(
     rewrite?: (corrections: string[]) => Promise<string>;
     /** pose reference (pose image id): applied to every attempt and checked */
     pose?: string;
+    /** true once the user has sent a new message: finish this round, but start no more retries */
+    interrupted?: () => boolean;
   },
 ): Promise<VerifiedResult> {
   const count = params.count ?? project.defaults.count;
@@ -287,6 +289,7 @@ export async function generateChecked(
   let lastIssues: string[] = [];
   let skipped: string | undefined;
   let checkFailed = false;
+  let paused = false;
   while (true) {
     const need = count - good.length;
     const imgs = opts?.sendImages?.length
@@ -319,6 +322,10 @@ export async function generateChecked(
     }
     // stop when everything passed, the retry budget is used up, or this round had no failures (provider just returned fewer images)
     if (good.length >= count || retries >= (refs?.length ? refRetries(project.defaults) : maxRetries(project.defaults)) || signal?.aborted || !lastIssues.length) break;
+    if (opts?.interrupted?.()) {
+      paused = true;
+      break;
+    }
     // nothing was actually judged wrong: the comparison failed to run, and another generation would only fail it again
     if (unjudged === lastIssues.length) {
       checkFailed = true;
@@ -347,13 +354,13 @@ export async function generateChecked(
   if (checked) afterGenerate(project.id, images.filter((i) => i.params?.sprite));
   const summary = checkFailed
     ? ` — the AI check could not run (${skipped}), so the image was not confirmed and no retries were made. Fix the chat model's connection, then ask again.${settingsNote}`
-    : summarize(count, good, rejected, retries, lastIssues, skipped, checked) + settingsNote;
+    : summarize(count, good, rejected, retries, lastIssues, skipped, checked, paused) + settingsNote;
   return {
     images,
     rejected: rejected.filter((r) => !images.includes(r)),
     retries,
     summary: refs?.length ? summary.replace(/the AI check/g, 'the reference comparison') : summary,
-    limitReached: good.length < count && !!lastIssues.length && !signal?.aborted,
+    limitReached: good.length < count && !!lastIssues.length && !signal?.aborted && !paused,
   };
 }
 
@@ -363,6 +370,7 @@ export async function editChecked(
   op: { source: ImageRecord; prompt: string; denoise?: number; count?: number; mask?: Blob; slot?: 'img2img' | 'edit' },
   request: string,
   signal?: AbortSignal,
+  interrupted?: () => boolean,
 ): Promise<VerifiedResult> {
   const count = op.count ?? 1;
   const checked = await canCheck(project);
@@ -374,6 +382,7 @@ export async function editChecked(
   let retries = 0;
   let lastIssues: string[] = [];
   let skipped: string | undefined;
+  let paused = false;
   while (true) {
     const imgs = await runImageOp(project, { kind: 'img2img', ...op, ...override, prompt, count: count - good.length }, signal, { heldForCheck: checked });
     if (!checked) return { images: imgs, rejected: [], retries: 0, summary: '' };
@@ -397,6 +406,10 @@ export async function editChecked(
     }
     // stop when everything passed, the retry budget is used up, or this round had no failures (provider just returned fewer images)
     if (good.length >= count || retries >= maxRetries(project.defaults) || signal?.aborted || !lastIssues.length) break;
+    if (interrupted?.()) {
+      paused = true;
+      break;
+    }
     retries++;
     // mangled edits: switch to the recommended values of the model that made them, once
     if (mangled && !settingsNote) {
@@ -415,8 +428,8 @@ export async function editChecked(
     images,
     rejected: rejected.filter((r) => !images.includes(r)),
     retries,
-    summary: summarize(count, good, rejected, retries, lastIssues, skipped, checked) + settingsNote,
-    limitReached: good.length < count && !!lastIssues.length && !signal?.aborted,
+    summary: summarize(count, good, rejected, retries, lastIssues, skipped, checked, paused) + settingsNote,
+    limitReached: good.length < count && !!lastIssues.length && !signal?.aborted && !paused,
   };
 }
 

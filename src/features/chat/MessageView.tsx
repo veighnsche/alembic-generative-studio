@@ -58,6 +58,7 @@ function MessageViewInner({ message: m, project, streamingText, streamingThinkin
             ))}
           </div>
         )}
+        {m.midRun && <span className="text-[11px] text-muted">Added while working</span>}
         {m.references && !!images.length && <span className="text-[11px] text-muted">Character reference</span>}
         {m.pose && (
           <div className="flex items-center gap-1.5">

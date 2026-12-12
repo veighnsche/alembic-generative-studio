@@ -27,7 +27,30 @@ export interface Approval {
   resolve: (ok: boolean) => void;
 }
 
+/** A message sent while a run is going: it waits here until the run can take it. */
+export interface QueuedMessage {
+  id: string;
+  mode: 'agent' | 'direct';
+  text: string;
+  imageIds: string[];
+  /** the attached images are character references */
+  references?: boolean;
+  /** pose reference (image id) */
+  pose?: string;
+  /** direct mode: one prompt per line */
+  batch?: boolean;
+}
+
+/** The assistant can take the next queued message into the run that is going (direct prompts wait for its end). */
+export const steering = (projectId: string) => useUI.getState().queued[projectId]?.[0]?.mode === 'agent';
+
 interface UIState {
+  /** messages waiting for the current run, per project, oldest first */
+  queued: Record<string, QueuedMessage[] | undefined>;
+  enqueue(projectId: string, m: Omit<QueuedMessage, 'id'>): void;
+  unqueue(projectId: string, id: string): void;
+  /** removes and returns the first n messages */
+  takeQueued(projectId: string, n: number): QueuedMessage[];
   approvals: Record<string, Approval>;
   ask(a: Omit<Approval, 'resolve'>, signal?: AbortSignal): Promise<boolean>;
   answer(callId: string, ok: boolean): void;
@@ -68,6 +91,18 @@ interface UIState {
 }
 
 export const useUI = create<UIState>((set, get) => ({
+  queued: {},
+  enqueue(projectId, m) {
+    set((s) => ({ queued: { ...s.queued, [projectId]: [...(s.queued[projectId] ?? []), { ...m, id: uid() }] } }));
+  },
+  unqueue(projectId, id) {
+    set((s) => ({ queued: { ...s.queued, [projectId]: s.queued[projectId]?.filter((m) => m.id !== id) } }));
+  },
+  takeQueued(projectId, n) {
+    const all = get().queued[projectId] ?? [];
+    if (all.length) set((s) => ({ queued: { ...s.queued, [projectId]: all.slice(n) } }));
+    return all.slice(0, n);
+  },
   approvals: {},
   ask(a, signal) {
     return new Promise<boolean>((resolve, reject) => {

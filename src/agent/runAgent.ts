@@ -6,7 +6,7 @@ import { ApiError, errMsg, errReport } from '../lib/http';
 import { getLLM } from '../providers/llm';
 import type { LLMMessage, LLMPart } from '../providers/llm/types';
 import { getImageBackend } from '../providers/image';
-import { useUI } from '../store/ui';
+import { steering, useUI, type QueuedMessage } from '../store/ui';
 import { resolveLLMConn, resolveSlot, runImageOp } from './generate';
 import { concurrencyOf, pool } from '../lib/limit';
 import { imageDataUrl } from './vision';
@@ -56,6 +56,11 @@ async function buildHistory(messages: Message[]): Promise<LLMMessage[]> {
         content.push({
           type: 'text',
           text: '(A pose reference is active for this message: it is applied automatically to every generate_image / generate_batch call. Describe the subject and scene; the pose is taken care of.)',
+        });
+      if (m.midRun)
+        content.push({
+          type: 'text',
+          text: '(Sent while you were working on the request above. Take it into account from here on and carry on with the unfinished work, changed as this message asks; drop that work only if the message says so.)',
         });
       if (m.references && refIds.length)
         content.push({
@@ -169,6 +174,8 @@ async function execTool(
       isError: true,
     };
   }
+  // the user sent something new: finish the image in progress, start nothing more until the model has read it
+  const interrupted = () => steering(project.id);
   const stop = (r: { limitReached?: boolean }) => {
     if (!r.limitReached) return '';
     turn.limitHit = true;
@@ -184,8 +191,8 @@ async function execTool(
       const { size, params } = genParams(project, args, turn);
       const refs = await ownImages(project, args.reference_image_ids);
       const r = refs.length
-        ? await generateFromReference(project, refs, params.prompt, signal, params, request, turn.pose)
-        : await generateChecked(project, params, request, signal, { pose: turn.pose });
+        ? await generateFromReference(project, refs, params.prompt, signal, params, request, turn.pose, interrupted)
+        : await generateChecked(project, params, request, signal, { pose: turn.pose, interrupted });
       const used = r.images[0] ? `${describeSize(r.images[0].width, r.images[0].height)}${size ? '' : ' — project default'}` : '';
       return {
         ...base,
@@ -202,6 +209,7 @@ async function execTool(
       const parallel = concurrencyOf((await resolveSlot(project, 'generate'))?.conn);
       const done: string[] = new Array(items.length);
       let finished = 0;
+      let waiting = 0;
       await pool(items, parallel, async (raw, i) => {
         const it = typeof raw === 'string' ? { prompt: raw } : raw;
         const label = it.label || it.name || `item ${i + 1}`;
@@ -209,11 +217,16 @@ async function execTool(
           done[i] = `${i + 1}. ${label}: cancelled`;
           return;
         }
+        if (interrupted()) {
+          done[i] = `${i + 1}. ${label}: not run yet`;
+          waiting++;
+          return;
+        }
         try {
           const { params } = genParams(project, { aspect_ratio: args.aspect_ratio, resolution: args.resolution, negative_prompt: args.negative_prompt, count: args.count_per_item, ...it }, turn);
           const refs = await ownImages(project, it.reference_image_ids ?? args.reference_image_ids);
           const req = `${request}\n(Batch item: ${label})`;
-          const r = refs.length ? await generateFromReference(project, refs, params.prompt, signal, params, req, turn.pose) : await generateChecked(project, params, req, signal, { pose: turn.pose });
+          const r = refs.length ? await generateFromReference(project, refs, params.prompt, signal, params, req, turn.pose, interrupted) : await generateChecked(project, params, req, signal, { pose: turn.pose, interrupted });
           ids.push(...r.images.map((x) => x.id));
           done[i] = `${i + 1}. ${label}: ${imgList(r.images)}${r.summary}`;
           if (r.limitReached) turn.limitHit = true;
@@ -231,7 +244,7 @@ async function execTool(
       lines.push(...done.filter(Boolean));
       return {
         ...base,
-        content: `Batch finished (${items.length} item(s)):\n${lines.join('\n')}${turn.limitHit ? '\nSome items used up their retries: do not generate again for this request; tell the user what is still off.' : ''}`,
+        content: `${waiting ? `Batch paused, ${waiting} of ${items.length} item(s) not run yet because the user sent a new message. Read it, then run the missing items unless it changes that` : `Batch finished (${items.length} item(s))`}:\n${lines.join('\n')}${turn.limitHit && !waiting ? '\nSome items used up their retries: do not generate again for this request; tell the user what is still off.' : ''}`,
         imageIds: ids,
       };
     }
@@ -266,6 +279,7 @@ async function execTool(
           { source: src, prompt: String(args.prompt ?? src.prompt ?? ''), denoise: num(args.strength), count: clamp(num(args.count), 1, 8) },
           request,
           signal,
+          interrupted,
         );
         return { ...base, content: `Edited [image:${src.id}] → ${imgList(r.images)}${r.summary}.${stop(r)}`, imageIds: r.images.map((i) => i.id) };
       }
@@ -301,7 +315,6 @@ const GENERATING = new Set(['generate_image', 'generate_batch', 'edit_image']);
 const num = (v: any) => (v === undefined || v === null || v === '' || isNaN(Number(v)) ? undefined : Number(v));
 const clamp = (v: number | undefined, lo: number, hi: number) => (v === undefined ? undefined : Math.max(lo, Math.min(hi, Math.round(v))));
 
-/** Sends the user's message and runs the tool loop until the model stops calling tools. */
 /** Everything the user wrote in this chat, lower-cased. */
 function userText(history: LLMMessage[]): string {
   return history
@@ -318,24 +331,45 @@ function namedIn(text: string, name: string): boolean {
   return new RegExp(`(^|[^\\p{L}\\p{N}])${esc}($|[^\\p{L}\\p{N}])`, 'u').test(text);
 }
 
-export async function runAgent(projectId: string, text: string, imageIds: string[], references = false, pose?: string) {
+/** The stored chat message for something the user sent. */
+const userMessage = (projectId: string, { text, imageIds, references, pose }: QueuedMessage): Omit<Message, 'id' | 'createdAt'> => ({
+  projectId,
+  role: 'user',
+  parts: [...imageIds.map((id) => ({ type: 'image' as const, imageId: id })), ...(text.trim() ? [{ type: 'text' as const, text }] : [])],
+  ...(references && imageIds.length ? { references: true } : {}),
+  ...(pose ? { pose } : {}),
+});
+
+/**
+ * Sends the user's message and runs the tool loop until the model stops calling tools.
+ * Messages queued meanwhile join the loop before the model's next step; generations not started yet wait for that.
+ * Returns false when the run was stopped or failed.
+ */
+export async function runAgent(projectId: string, msg: QueuedMessage): Promise<boolean> {
   const ui = useUI.getState();
-  if (ui.busy[projectId]) return;
+  if (ui.busy[projectId]) return false;
   const ctrl = new AbortController();
   ui.setBusy(projectId, ctrl);
   try {
-    await addMessage({
-      projectId,
-      role: 'user',
-      parts: [...imageIds.map((id) => ({ type: 'image' as const, imageId: id })), ...(text.trim() ? [{ type: 'text' as const, text }] : [])],
-      ...(references && imageIds.length ? { references: true } : {}),
-      ...(pose ? { pose } : {}),
-    });
+    await addMessage(userMessage(projectId, msg));
 
-    const turn: Turn = { limitHit: false, pose, sizeAsked: asksForSize(text) };
-    for (let step = 0; step < MAX_STEPS; step++) {
+    // what the user asked for, including what they added on the way: the AI check judges images against it
+    let request = msg.text;
+    const turn: Turn = { limitHit: false, pose: msg.pose, sizeAsked: asksForSize(msg.text) };
+    for (let step = 0; step < MAX_STEPS || steering(projectId); step++) {
+      while (steering(projectId)) {
+        const [q] = useUI.getState().takeQueued(projectId, 1);
+        await addMessage({ ...userMessage(projectId, q), ...(step > 0 ? { midRun: true } : {}) });
+        if (q.text) request += `\n(Added later by the user, overrides the above where they differ:) ${q.text}`;
+        // a new message from the user: fresh retry and step budget
+        turn.limitHit = false;
+        turn.refused = 0;
+        turn.pose = q.pose;
+        turn.sizeAsked ||= asksForSize(q.text);
+        if (step > 0) step = 1;
+      }
       const project = await db.projects.get(projectId);
-      if (!project) return;
+      if (!project) return false;
       const llmConn = await resolveLLMConn(project);
       const imgConnRaw = project.imageConnId ? await db.connections.get(project.imageConnId) : undefined;
       const imgConn = imgConnRaw?.imageApi ? imgConnRaw : undefined;
@@ -393,14 +427,14 @@ export async function runAgent(projectId: string, text: string, imageIds: string
         // a model that says nothing more after its tool results is done, not broken
         if (step > 0 && e instanceof ApiError && e.code === 'empty_reply' && !partial.text && !partial.thinking) {
           await db.messages.delete(asst.id);
-          return;
+          return true;
         }
         await db.messages.update(asst.id, {
           parts: partial.text ? [{ type: 'text', text: partial.text }] : [],
           thinking: partial.thinking,
           error: aborted ? 'Stopped.' : errReport(e),
         });
-        return;
+        return false;
       } finally {
         useUI.getState().setStreaming(asst.id, undefined);
         useUI.getState().setThinking(asst.id, undefined);
@@ -410,7 +444,7 @@ export async function runAgent(projectId: string, text: string, imageIds: string
         thinking: res.thinking,
         toolCalls: res.toolCalls.length ? res.toolCalls : undefined,
       });
-      if (!res.toolCalls.length) return;
+      if (!res.toolCalls.length) return true;
 
       const toolMsg = await addMessage({ projectId, role: 'tool', parts: [], toolResults: [] });
       const results: ToolResult[] = [];
@@ -419,13 +453,17 @@ export async function runAgent(projectId: string, text: string, imageIds: string
           results.push({ callId: call.id, name: call.name, content: 'Cancelled by user.', isError: true });
           continue;
         }
+        if (steering(projectId)) {
+          results.push({ callId: call.id, name: call.name, content: 'Not run: the user sent a new message. Read it first, then make this call again, changed as the message asks, if it is still wanted.' });
+          continue;
+        }
         try {
           const r = await execTool(
             project,
             call.name,
             call.args,
             ctrl.signal,
-            text,
+            request,
             (partial) => {
               void db.messages.update(toolMsg.id, { toolResults: [...results, { ...partial, callId: call.id }] });
             },
@@ -439,37 +477,41 @@ export async function runAgent(projectId: string, text: string, imageIds: string
         }
         await db.messages.update(toolMsg.id, { toolResults: [...results] });
       }
-      if (ctrl.signal.aborted) return;
+      await db.messages.update(toolMsg.id, { toolResults: results });
+      if (ctrl.signal.aborted) return false;
       // the model keeps asking for generations after the limit: end the turn instead of looping
-      if ((turn.refused ?? 0) >= 2) {
+      if ((turn.refused ?? 0) >= 2 && !steering(projectId)) {
         await addMessage({
           projectId,
           role: 'assistant',
           parts: [{ type: 'text', text: `Stopped: this request used all its automatic retries (Max retries = ${maxRetries(project.defaults)}). Say "try again" to run another round, or raise Max retries in the generation settings.` }],
         });
-        return;
+        return true;
       }
     }
+    return true;
   } catch (e) {
     await addMessage({ projectId, role: 'assistant', parts: [], error: errReport(e) });
+    return false;
   } finally {
     useUI.getState().setBusy(projectId, undefined);
   }
 }
 
-/** "Direct" mode: generate from the prompt without the LLM, but keep a record in the chat. */
 /**
  * "Direct" mode: generate from the prompt without the chat assistant, but keep a record in the chat.
  * batch = every non-empty line is its own prompt, generated one after another.
  * The automatic check still runs when a chat model is selected and checking is on.
+ * Returns false when the run was stopped or failed.
  */
-export async function runDirect(projectId: string, text: string, imageIds: string[], batch = false, references = false, pose?: string) {
-  const project = await db.projects.get(projectId);
-  if (!project) return;
+export async function runDirect(projectId: string, { text, imageIds, batch, references, pose }: QueuedMessage): Promise<boolean> {
   const ui = useUI.getState();
+  if (ui.busy[projectId]) return false;
   const ctrl = new AbortController();
   ui.setBusy(projectId, ctrl);
   try {
+    const project = await db.projects.get(projectId);
+    if (!project) return false;
     const prompts = batch ? text.split('\n').map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim()).filter(Boolean) : [text];
     await addMessage({
       projectId,
@@ -507,8 +549,10 @@ export async function runDirect(projectId: string, text: string, imageIds: strin
       }
     });
     if (ctrl.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    return true;
   } catch (e) {
     await addMessage({ projectId, role: 'assistant', parts: [], error: (e as Error).name === 'AbortError' ? 'Stopped.' : errReport(e) });
+    return false;
   } finally {
     useUI.getState().setBusy(projectId, undefined);
   }

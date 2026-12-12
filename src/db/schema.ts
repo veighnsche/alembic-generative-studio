@@ -133,6 +133,8 @@ export interface Message {
   references?: boolean;
   /** user message: a pose reference (image id) was active */
   pose?: string;
+  /** user message: sent while the assistant was working and slipped into that run */
+  midRun?: boolean;
   createdAt: number;
 }
 
