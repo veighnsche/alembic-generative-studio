@@ -30,9 +30,13 @@ export interface ChatResponse {
   text: string;
   toolCalls: ToolCall[];
   thinking?: string;
+  /** tokens of the request, when the provider counts them */
+  inputTokens?: number;
 }
 
 export interface LLMProvider {
   chat(req: ChatRequest): Promise<ChatResponse>;
   listModels(): Promise<string[]>;
+  /** the same list with the context size (tokens) of each model, where the provider states it */
+  listModelsDetailed?(): Promise<{ id: string; context?: number }[]>;
 }

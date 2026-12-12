@@ -72,6 +72,9 @@ interface UIState {
   streaming: Record<string, string>;
   /** streaming reasoning, keyed by message id */
   thinking: Record<string, string>;
+  /** project ids whose chat is being compacted right now */
+  compacting: Record<string, boolean | undefined>;
+  setCompacting(projectId: string, on: boolean): void;
   /** project ids with an agent run in progress */
   busy: Record<string, AbortController | undefined>;
 
@@ -143,6 +146,10 @@ export const useUI = create<UIState>((set, get) => ({
   streaming: {},
   thinking: {},
   busy: {},
+  compacting: {},
+  setCompacting(projectId, on) {
+    set((s) => ({ compacting: { ...s.compacting, [projectId]: on || undefined } }));
+  },
 
   addJob(j) {
     const job: Job = { ...j, id: uid(), progress: 0, abort: new AbortController() };

@@ -1,5 +1,5 @@
 import { useUI, type QueuedMessage } from '../store/ui';
-import { runAgent, runDirect } from './runAgent';
+import { runAgent, runCompact, runDirect } from './runAgent';
 
 /**
  * Sends a composer message. While a run is going it waits in the queue: the assistant's loop picks it up at its
@@ -8,6 +8,11 @@ import { runAgent, runDirect } from './runAgent';
 export async function sendMessage(projectId: string, m: Omit<QueuedMessage, 'id'>) {
   useUI.getState().enqueue(projectId, m);
   await sendQueued(projectId);
+}
+
+/** Compacts the chat now, then sends what was queued meanwhile. */
+export async function compactNow(projectId: string) {
+  if (await runCompact(projectId)) await sendQueued(projectId);
 }
 
 /** Works through the queue, one run after another. A stopped or failed run leaves the rest waiting for the user. */

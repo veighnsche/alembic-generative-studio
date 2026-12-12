@@ -1,4 +1,4 @@
-import { describeNetCode, describeReported } from '../../lib/errors';
+import { describeNetCode, describeReported, type Described } from '../../lib/errors';
 import { ApiError, targetOf } from '../../lib/http';
 
 /** Errors about a reply that arrived but went wrong: shared by the chat providers. */
@@ -9,10 +9,10 @@ export function reportedError(err: any, res: Response): ApiError {
   const text = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
   const net = typeof err?.code === 'string' ? describeNetCode(err.code, t.host) : undefined;
   // the app's proxy reports a provider that broke off mid-reply with the socket error's code
-  const d = net
+  const d: Described = net
     ? { message: `The provider broke off mid-reply. ${net.message}`, hint: `${net.hint ?? ''} What arrived so far is kept; send the message again to retry.`.trim() }
     : describeReported(String(text), t.host || 'The server');
-  return new ApiError(d.message, undefined, 'stream', { hint: d.hint, detail: `error reported by ${t.url.split('?')[0]}: ${String(text).slice(0, 500)}` });
+  return new ApiError(d.message, undefined, 'stream', { hint: d.hint, detail: `error reported by ${t.url.split('?')[0]}: ${String(text).slice(0, 500)}`, code: d.code });
 }
 
 /** The stream closed without the end-of-reply marker: something between here and the model cut it off. */

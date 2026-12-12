@@ -163,6 +163,7 @@ export async function apiFetch(url: string, init: RequestInit = {}): Promise<Res
       hint: d.hint,
       detail: `${[res.status, res.statusText].filter(Boolean).join(' ')} from ${t.url.split('?')[0]}${t.proxied ? ' (via the app server)' : ''}${said ? ` · ${said}` : ''}`,
       body,
+      code: d.code,
     });
   }
   return res;

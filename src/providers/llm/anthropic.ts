@@ -2,6 +2,7 @@ import type { Connection, ToolCall } from '../../db/schema';
 import { apiFetch, apiJson, trimUrl, via } from '../../lib/http';
 import { parseDataUrl } from '../../lib/image';
 import { readSSE } from '../../lib/sse';
+import { listedContext } from './context';
 import type { ChatRequest, ChatResponse, LLMMessage, LLMProvider } from './types';
 import { cutOff, emptyReply, reportedError } from './replyErrors';
 
@@ -22,8 +23,12 @@ export class AnthropicProvider implements LLMProvider {
   }
 
   async listModels(): Promise<string[]> {
+    return (await this.listModelsDetailed()).map((m) => m.id);
+  }
+
+  async listModelsDetailed() {
     const j = await apiJson<{ data: { id: string }[] }>(via(this.conn, `${this.base}/v1/models?limit=100`), { headers: this.headers() });
-    return (j.data ?? []).map((m) => m.id);
+    return (j.data ?? []).map((m) => ({ id: m.id, context: listedContext(m) }));
   }
 
   private img(dataUrl: string) {
@@ -91,6 +96,7 @@ export class AnthropicProvider implements LLMProvider {
     let text = '';
     let stopped = false;
     let stopReason: string | undefined;
+    let inputTokens: number | undefined;
     const blocks: Record<number, { type: string; id?: string; name?: string; json: string }> = {};
     for await (const ev of readSSE(res)) {
       let j: any;
@@ -100,6 +106,11 @@ export class AnthropicProvider implements LLMProvider {
         continue;
       }
       switch (j.type) {
+        case 'message_start': {
+          const u = j.message?.usage;
+          if (u) inputTokens = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) || undefined;
+          break;
+        }
         case 'content_block_start':
           blocks[j.index] = { type: j.content_block.type, id: j.content_block.id, name: j.content_block.name, json: '' };
           if (j.content_block.type === 'text' && j.content_block.text) {
@@ -140,6 +151,6 @@ export class AnthropicProvider implements LLMProvider {
         return { id: b.id!, name: b.name!, args };
       });
     if (!text.trim() && !toolCalls.length) throw emptyReply(res, req.model, stopReason);
-    return { text, toolCalls };
+    return { text, toolCalls, inputTokens };
   }
 }

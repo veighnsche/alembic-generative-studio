@@ -8,7 +8,7 @@ import { getLLM } from './llm';
 export type ModelKind = 'chat' | 'image';
 
 /** bump when the stored model info format changes, so old caches are refetched */
-const CACHE_VERSION = 7; // 7: ComfyUI also lists "model set in workflow"
+const CACHE_VERSION = 8; // 8: chat lists carry context sizes
 /** cached model lists are refreshed after this long (the old list is kept if the refresh fails) */
 const MAX_AGE = 24 * 60 * 60 * 1000;
 
@@ -19,6 +19,8 @@ export interface ModelListEntry {
   error?: string;
   /** per-model capabilities (image lists only, when the provider reports them) */
   info?: Record<string, ImageModelInfo>;
+  /** context size in tokens per model (chat lists only, when the provider reports it) */
+  context?: Record<string, number>;
 }
 
 const mem = new Map<string, ModelListEntry>();
@@ -31,6 +33,13 @@ export function fitsSlot(entry: ModelListEntry | undefined, model: string, slot:
   const s = entry?.info?.[model]?.slots;
   // catalogues only know "takes an input image" (edit): img2img models are the same set
   return !s || s.includes(slot === 'img2img' ? 'edit' : slot);
+}
+
+async function listChat(conn: Connection): Promise<Omit<ModelListEntry, 'at'>> {
+  const llm = getLLM(conn);
+  if (!llm.listModelsDetailed) return { list: await llm.listModels() };
+  const d = await llm.listModelsDetailed();
+  return { list: d.map((m) => m.id), context: Object.fromEntries(d.flatMap((m) => (m.context ? [[m.id, m.context]] : []))) };
 }
 
 async function listImage(conn: Connection, slot?: ImageSlot): Promise<Omit<ModelListEntry, 'at'>> {
@@ -61,7 +70,7 @@ export function fetchModelList(conn: Connection, kind: ModelKind, force = false,
     }
     let entry: ModelListEntry;
     try {
-      entry = { ...(kind === 'chat' ? { list: await getLLM(conn).listModels() } : await listImage(conn, upscalers ? 'upscale' : undefined)), at: Date.now(), v: CACHE_VERSION };
+      entry = { ...(kind === 'chat' ? await listChat(conn) : await listImage(conn, upscalers ? 'upscale' : undefined)), at: Date.now(), v: CACHE_VERSION };
       await setSetting(`models:${key}`, entry);
     } catch (e) {
       entry = { list: stored?.list ?? [], at: Date.now(), error: errMsg(e) };

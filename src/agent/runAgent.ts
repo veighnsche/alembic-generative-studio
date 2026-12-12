@@ -1,15 +1,17 @@
-import { db, maxRetries, type GenDefaults, type ImageRecord, type Message, type Project, type ToolResult } from '../db/schema';
+import { db, maxRetries, type Connection, type GenDefaults, type ImageRecord, type Message, type Project, type ToolResult } from '../db/schema';
 import { splitThinking } from '../providers/llm/textToolCalls';
 import { getSetting, addMessage, updateProject } from '../db/repo';
 import { describeSize, parseAspect, parseResolution, sizeFor } from '../lib/size';
 import { ApiError, errMsg, errReport } from '../lib/http';
 import { getLLM } from '../providers/llm';
-import type { LLMMessage, LLMPart } from '../providers/llm/types';
+import type { ChatResponse, LLMMessage, LLMPart } from '../providers/llm/types';
 import { getImageBackend } from '../providers/image';
 import { steering, useUI, type QueuedMessage } from '../store/ui';
 import { resolveLLMConn, resolveSlot, runImageOp } from './generate';
 import { concurrencyOf, pool } from '../lib/limit';
 import { imageDataUrl } from './vision';
+import { compactChat, fillOf, getAutoCompact, liveMessages, MAX_VISION_IMAGES, requestTokens, summaryText, textTokens } from './compact';
+import { contextSize, isTooLong, learnContext } from '../providers/llm/context';
 import { editChecked, generateChecked } from './verify';
 import { generateFromReference } from './reference';
 import { listModelsTool, requestModelChange } from './modelTools';
@@ -18,10 +20,10 @@ import { activePresets, listPresets } from '../lib/styles';
 import { buildTools, MINIMAL_TOOLS } from './tools';
 import { recommendedFor } from '../lib/recommended';
 
-const MAX_VISION_IMAGES = 6;
 const MAX_STEPS = 12;
 /** Converts stored messages to provider-neutral LLM messages. Only the most recent images are sent as pixels. */
-async function buildHistory(messages: Message[]): Promise<LLMMessage[]> {
+async function buildHistory(all: Message[]): Promise<LLMMessage[]> {
+  const { summary, rest: messages } = liveMessages(all);
   // decide which image refs get real pixels (newest first)
   const withPixels = new Set<string>();
   outer: for (let i = messages.length - 1; i >= 0; i--) {
@@ -88,6 +90,12 @@ async function buildHistory(messages: Message[]): Promise<LLMMessage[]> {
       }
       out.push({ role: 'tool', results });
     }
+  }
+  if (summary) {
+    const part: LLMPart = { type: 'text', text: summaryText(summary) };
+    // into the first user message when there is one: some models refuse two user turns in a row
+    if (out[0]?.role === 'user') out[0].content.unshift(part);
+    else out.unshift({ role: 'user', content: [part] });
   }
   // drop dangling tool calls (e.g. a run that was stopped mid-way) to keep providers happy
   for (let i = 0; i < out.length; i++) {
@@ -331,6 +339,38 @@ function namedIn(text: string, name: string): boolean {
   return new RegExp(`(^|[^\\p{L}\\p{N}])${esc}($|[^\\p{L}\\p{N}])`, 'u').test(text);
 }
 
+/** Size of the chat after a reply: the provider's count where it gives one that can be right, plus the reply itself. */
+async function measure(conn: Connection, model: string, res: ChatResponse, used: number, estimate: number): Promise<Message['context']> {
+  const reply = textTokens(res.text) + (res.toolCalls.length ? textTokens(JSON.stringify(res.toolCalls)) : 0);
+  const size = await contextSize(conn, model, true);
+  // Ollama silently drops the oldest messages of a chat that doesn't fit and counts only the rest
+  const dropped = !!size && !!res.inputTokens && estimate > size.tokens && res.inputTokens < estimate * 0.75;
+  return { used: (dropped ? estimate : (res.inputTokens ?? used)) + reply, estimate: estimate + reply };
+}
+
+/** Compacts the chat now, on the user's request. Holds the project like a run, so messages sent meanwhile wait. */
+export async function runCompact(projectId: string): Promise<boolean> {
+  const ui = useUI.getState();
+  if (ui.busy[projectId]) return false;
+  const ctrl = new AbortController();
+  ui.setBusy(projectId, ctrl);
+  try {
+    const project = await db.projects.get(projectId);
+    if (!project) return false;
+    const conn = await resolveLLMConn(project);
+    const size = await contextSize(conn, project.llmModel || conn.chatModels?.[0] || '');
+    const last = [...(await db.messages.where('projectId').equals(projectId).sortBy('createdAt'))].reverse().find((m) => m.context || m.compact);
+    const done = await compactChat(project, { limit: size?.tokens, used: last?.context?.used ?? last?.compact?.after, force: true, signal: ctrl.signal });
+    if (!done) ui.toast('Nothing to compact: the chat is only the latest messages.', 'info');
+    return true;
+  } catch (e) {
+    if (!ctrl.signal.aborted) ui.toast(`Could not compact the chat: ${errMsg(e)}`);
+    return false;
+  } finally {
+    useUI.getState().setBusy(projectId, undefined);
+  }
+}
+
 /** The stored chat message for something the user sent. */
 const userMessage = (projectId: string, { text, imageIds, references, pose }: QueuedMessage): Omit<Message, 'id' | 'createdAt'> => ({
   projectId,
@@ -355,6 +395,10 @@ export async function runAgent(projectId: string, msg: QueuedMessage): Promise<b
 
     // what the user asked for, including what they added on the way: the AI check judges images against it
     let request = msg.text;
+    // compacting: no second try after it failed, one retry after a "too long" error, one warning per run
+    let compactFailed = false;
+    let retriedTooLong = false;
+    let warnedFull = false;
     const turn: Turn = { limitHit: false, pose: msg.pose, sizeAsked: asksForSize(msg.text) };
     for (let step = 0; step < MAX_STEPS || steering(projectId); step++) {
       while (steering(projectId)) {
@@ -378,8 +422,52 @@ export async function runAgent(projectId: string, msg: QueuedMessage): Promise<b
       const model = project.llmModel || llmConn.chatModels?.[0];
       if (!model) throw new Error(`Choose a model for ${llmConn.name} in the model picker.`);
 
-      const history = await buildHistory(await db.messages.where('projectId').equals(projectId).sortBy('createdAt'));
-      const asst = await addMessage({ projectId, role: 'assistant', parts: [] });
+      const noImg2img = !!project.defaults.noImg2img;
+      const minimalTools = !!project.defaults.minimalTools;
+      const editTarget = caps && !noImg2img && !minimalTools ? await resolveSlot(project, 'edit') : undefined;
+      const canUpscale = caps && !minimalTools ? !!(await resolveSlot(project, 'upscale')) : false;
+      const rec = caps?.steps ? await recommendedFor(project).catch(() => undefined) : undefined;
+      const act = await activePresets(project);
+      // characters that are switched off are only offered when the user names them, or the model picks one on its own
+      let stored = await db.messages.where('projectId').equals(projectId).sortBy('createdAt');
+      let history = await buildHistory(stored);
+      const said = userText(history);
+      const presets = {
+        ...act,
+        saved: (await listPresets('character')).filter((c) => !act.characters.some((a) => a.id === c.id) && namedIn(said, c.name)),
+      };
+      const base = await getSetting<string>(ASSISTANT_PROMPT_KEY);
+      const system = systemPrompt(project, imgConn, caps, { base, minimalTools, canEdit: !!editTarget?.backend.capabilities.img2img, noImg2img, canUpscale, rec, presets });
+      const tools = caps ? buildTools(noImg2img ? { ...caps, denoise: false } : caps, { edit: editTarget?.backend.capabilities, canUpscale }).filter((t) => !minimalTools || MINIMAL_TOOLS.includes(t.name)) : undefined;
+
+      // summarise the older part of the chat before it outgrows what the model can read
+      let estimate = requestTokens(history, system, tools);
+      let used = fillOf(stored, estimate);
+      const autoAt = await getAutoCompact();
+      const compact = async (limit: number | undefined) => {
+        try {
+          if (!(await compactChat(project, { limit, used, signal: ctrl.signal }))) return false;
+        } catch (e) {
+          if (ctrl.signal.aborted) throw e;
+          compactFailed = true;
+          useUI.getState().toast(`Could not compact the chat: ${errMsg(e)}`);
+          return false;
+        }
+        stored = await db.messages.where('projectId').equals(projectId).sortBy('createdAt');
+        history = await buildHistory(stored);
+        estimate = requestTokens(history, system, tools);
+        used = fillOf(stored, estimate);
+        return true;
+      };
+      const size = await contextSize(llmConn, model);
+      const full = () => !!autoAt && !!size && used >= (size.tokens * autoAt) / 100;
+      if (full() && !compactFailed) await compact(size!.tokens);
+      if (full() && !warnedFull) {
+        warnedFull = true;
+        useUI.getState().toast(`${model} can only read ${size!.tokens.toLocaleString()} tokens, and the assistant's instructions with the latest messages already take about ${Math.round((used / size!.tokens) * 100)}% of that. Give the model a larger context, or turn on "Minimal tools".`, 'info');
+      }
+
+      const asst = await addMessage({ projectId, role: 'assistant', parts: [], context: { used, estimate } });
       let streamed = '';
       let reasoning = '';
       // thoughts arrive apart from the reply, or written into it
@@ -392,25 +480,12 @@ export async function runAgent(projectId: string, msg: QueuedMessage): Promise<b
       };
       useUI.getState().setStreaming(asst.id, '');
       let res;
-      const noImg2img = !!project.defaults.noImg2img;
-      const minimalTools = !!project.defaults.minimalTools;
-      const editTarget = caps && !noImg2img && !minimalTools ? await resolveSlot(project, 'edit') : undefined;
-      const canUpscale = caps && !minimalTools ? !!(await resolveSlot(project, 'upscale')) : false;
-      const rec = caps?.steps ? await recommendedFor(project).catch(() => undefined) : undefined;
-      const act = await activePresets(project);
-      // characters that are switched off are only offered when the user names them, or the model picks one on its own
-      const said = userText(history);
-      const presets = {
-        ...act,
-        saved: (await listPresets('character')).filter((c) => !act.characters.some((a) => a.id === c.id) && namedIn(said, c.name)),
-      };
-      const base = await getSetting<string>(ASSISTANT_PROMPT_KEY);
       try {
         res = await llm.chat({
           model,
-          system: systemPrompt(project, imgConn, caps, { base, minimalTools, canEdit: !!editTarget?.backend.capabilities.img2img, noImg2img, canUpscale, rec, presets }),
+          system,
           messages: history,
-          tools: caps ? buildTools(noImg2img ? { ...caps, denoise: false } : caps, { edit: editTarget?.backend.capabilities, canUpscale }).filter((t) => !minimalTools || MINIMAL_TOOLS.includes(t.name)) : undefined,
+          tools,
           signal: ctrl.signal,
           onText: (d) => {
             streamed += d;
@@ -424,6 +499,18 @@ export async function runAgent(projectId: string, msg: QueuedMessage): Promise<b
       } catch (e) {
         const aborted = (e as Error).name === 'AbortError';
         const partial = live();
+        // longer than the model can read after all (unknown or wrong size): compact and try this step once more
+        if (isTooLong(e) && autoAt && !retriedTooLong && !compactFailed) {
+          const limit = await learnContext(llmConn, model, e);
+          await db.messages.delete(asst.id);
+          retriedTooLong = true;
+          if (await compact(Math.min(limit ?? Infinity, Math.round(used * 0.7)))) {
+            step--;
+            continue;
+          }
+          await addMessage({ projectId, role: 'assistant', parts: [], error: errReport(e) });
+          return false;
+        }
         // a model that says nothing more after its tool results is done, not broken
         if (step > 0 && e instanceof ApiError && e.code === 'empty_reply' && !partial.text && !partial.thinking) {
           await db.messages.delete(asst.id);
@@ -443,7 +530,9 @@ export async function runAgent(projectId: string, msg: QueuedMessage): Promise<b
         parts: res.text ? [{ type: 'text', text: res.text }] : [],
         thinking: res.thinking,
         toolCalls: res.toolCalls.length ? res.toolCalls : undefined,
+        context: await measure(llmConn, model, res, used, estimate),
       });
+      retriedTooLong = false;
       if (!res.toolCalls.length) return true;
 
       const toolMsg = await addMessage({ projectId, role: 'tool', parts: [], toolResults: [] });
@@ -491,7 +580,7 @@ export async function runAgent(projectId: string, msg: QueuedMessage): Promise<b
     }
     return true;
   } catch (e) {
-    await addMessage({ projectId, role: 'assistant', parts: [], error: errReport(e) });
+    await addMessage({ projectId, role: 'assistant', parts: [], error: ctrl.signal.aborted ? 'Stopped.' : errReport(e) });
     return false;
   } finally {
     useUI.getState().setBusy(projectId, undefined);

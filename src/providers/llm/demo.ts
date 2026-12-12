@@ -21,6 +21,13 @@ export class DemoProvider implements LLMProvider {
 
   async chat(req: ChatRequest): Promise<ChatResponse> {
     const last = req.messages[req.messages.length - 1];
+    if (req.system?.startsWith('You compact the chat')) {
+      // offline stand-in for the summary: the start of every user line
+      const t = last?.role === 'user' ? last.content.map((p) => (p.type === 'text' ? p.text : '')).join(' ') : '';
+      const text = `Demo summary. The user asked for: ${[...t.matchAll(/^USER: (.{1,80})/gm)].map((m) => m[1]).join('; ') || 'see the notes so far'}`;
+      await this.stream(text, req);
+      return { text, toolCalls: [] };
+    }
     if (req.system?.includes('You write prompts for an image generator')) {
       // offline stand-in for the reference prompt writer: must-fix items first, then the scene
       const t = last?.role === 'user' ? last.content.map((p) => (p.type === 'text' ? p.text : '')).join(' ') : '';

@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlertTriangle, Brain, ImageOff, Wrench } from 'lucide-react';
+import { AlertTriangle, Brain, ChevronRight, ImageOff, Wrench } from 'lucide-react';
 import { db, type Message, type Project } from '../../db/schema';
 import { Markdown, Spinner, useBlobUrl } from '../../components/common';
 import { useUI } from '../../store/ui';
@@ -46,6 +46,7 @@ function PoseNote({ imageIds }: { imageIds: string[] }) {
 }
 
 function MessageViewInner({ message: m, project, streamingText, streamingThinking }: { message: Message; project: Project; streamingText?: string; streamingThinking?: string }) {
+  if (m.compact) return <CompactNote message={m} />;
   if (m.role === 'user') {
     const images = m.parts.filter((p) => p.type === 'image');
     const text = m.parts.filter((p) => p.type === 'text').map((p) => (p as any).text).join('\n');
@@ -121,6 +122,26 @@ function MessageViewInner({ message: m, project, streamingText, streamingThinkin
       ))}
       {m.error && <ErrorNote error={m.error} at={m.createdAt} />}
     </div>
+  );
+}
+
+/** Where the chat was compacted: the summary the assistant reads instead of the older messages. */
+function CompactNote({ message: m }: { message: Message }) {
+  const c = m.compact!;
+  const short = (n: number) => (n < 1000 ? String(n) : `${Math.round(n / 1000)}k`);
+  return (
+    <details className="group text-xs text-muted">
+      <summary className="flex cursor-pointer list-none items-center gap-2 hover:text-zinc-200">
+        <span className="h-px flex-1 bg-line" />
+        <ChevronRight size={12} className="transition group-open:rotate-90" />
+        Chat compacted{c.before !== undefined && c.after !== undefined && c.after < c.before ? ` · ${short(c.before)} → ${short(c.after)} tokens` : ''}
+        <span className="h-px flex-1 bg-line" />
+      </summary>
+      <div className="mt-2 rounded-lg border border-line bg-panel2 px-3 py-2 leading-relaxed text-zinc-300">
+        <div className="mb-1 text-muted">The assistant reads this summary instead of the {c.count} oldest messages:</div>
+        <div className="max-h-72 overflow-y-auto whitespace-pre-wrap">{m.parts.map((p) => (p.type === 'text' ? p.text : '')).join('')}</div>
+      </div>
+    </details>
   );
 }
 

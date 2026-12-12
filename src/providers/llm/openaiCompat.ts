@@ -1,12 +1,16 @@
 import type { Connection, ToolCall } from '../../db/schema';
-import { apiFetch, apiJson, readJson, trimUrl, via } from '../../lib/http';
+import { ApiError, apiFetch, apiJson, readJson, trimUrl, via } from '../../lib/http';
 import { blobToDataUrl, resizeBlob } from '../../lib/image';
 import { extractModelList, isChatModel } from '../classify';
 import { readSSE } from '../../lib/sse';
 import { uid } from '../../lib/id';
 import { parseLoose, splitThinking, textToolCalls } from './textToolCalls';
+import { listedContext } from './context';
 import type { ChatRequest, ChatResponse, LLMMessage, LLMProvider } from './types';
 import { cutOff, emptyReply, reportedError } from './replyErrors';
+
+/** connections whose server refuses stream_options */
+const noUsage = new Set<string>();
 
 /** OpenAI Chat Completions. Also works for Ollama (/v1), LM Studio, OpenRouter, vLLM, etc. */
 export class OpenAICompatProvider implements LLMProvider {
@@ -28,20 +32,29 @@ export class OpenAICompatProvider implements LLMProvider {
   }
 
   async listModels(): Promise<string[]> {
+    return (await this.listModelsDetailed()).map((m) => m.id);
+  }
+
+  async listModelsDetailed(): Promise<{ id: string; context?: number }[]> {
     if (this.conn.preset === 'cloudflare') {
       // Workers AI has no /models on its OpenAI-compatible endpoint: use the account's model search
       const account = this.base.replace(/\/ai\/v1$/, '');
-      const r = await apiJson<{ result?: { name: string }[] }>(
+      const r = await apiJson<{ result?: { name: string; properties?: unknown }[] }>(
         via(this.conn, `${account}/ai/models/search?task=${encodeURIComponent('Text Generation')}&per_page=200`),
         { headers: this.headers() },
       );
-      return (r.result ?? []).map((m) => m.name).filter((n) => n.startsWith('@cf/')).sort();
+      return (r.result ?? [])
+        .filter((m) => m.name.startsWith('@cf/'))
+        .map((m) => ({ id: m.name, context: listedContext(m) }))
+        .sort((a, b) => (a.id < b.id ? -1 : 1));
     }
-    const j = await apiJson(via(this.conn, `${this.base}/models`), { headers: this.headers() });
+    // NanoGPT only adds the context size when asked for details
+    const j = await apiJson(via(this.conn, `${this.base}/models${this.conn.preset === 'nanogpt' ? '?detailed=true' : ''}`), { headers: this.headers() });
     let list = extractModelList(j).filter((m) => isChatModel(m.id, m.meta));
     if (this.conn.preset === 'openai') list = list.filter((m) => /^(gpt|o\d|chatgpt)/.test(m.id));
     // Gemini's OpenAI endpoint returns "models/gemini-…" ids; both forms work, the short one reads better
-    return [...new Set(list.map((m) => m.id.replace(/^models\//, '')))].sort();
+    const byId = new Map(list.map((m) => [m.id.replace(/^models\//, ''), listedContext(m.meta)]));
+    return [...byId].map(([id, context]) => ({ id, context })).sort((a, b) => (a.id < b.id ? -1 : 1));
   }
 
   private toWire(messages: LLMMessage[], system?: string) {
@@ -95,6 +108,8 @@ export class OpenAICompatProvider implements LLMProvider {
       messages: this.toWire(req.messages, req.system),
       stream: true,
     };
+    // ask for the token count at the end of the stream (Mistral sends it anyway and refuses the field)
+    if (this.conn.preset !== 'mistral' && !noUsage.has(this.conn.id)) body.stream_options = { include_usage: true };
     if (req.tools?.length) {
       body.tools = req.tools.map((t) => ({
         type: 'function',
@@ -112,16 +127,25 @@ export class OpenAICompatProvider implements LLMProvider {
       body.messages = await sogniImages(body.messages);
     }
 
-    const res = await apiFetch(via(this.conn, `${this.base}/chat/completions`), {
-      method: 'POST',
-      headers: this.headers(),
-      body: JSON.stringify(body),
-      signal: req.signal,
+    const post = () =>
+      apiFetch(via(this.conn, `${this.base}/chat/completions`), {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify(body),
+        signal: req.signal,
+      });
+    const res = await post().catch((e) => {
+      // a strict server that doesn't know the field: go on without counts
+      if (!(e instanceof ApiError) || !body.stream_options || !/stream_options|include_usage/.test(`${e.body ?? ''}`)) throw e;
+      noUsage.add(this.conn.id);
+      delete body.stream_options;
+      return post();
     });
 
     let text = '';
     let reasoning = '';
     let finish: string | undefined;
+    let inputTokens: number | undefined;
     const calls: { id?: string; name: string; args: string }[] = [];
     const ctype = res.headers.get('content-type') || '';
     if (!ctype.includes('event-stream')) {
@@ -130,6 +154,7 @@ export class OpenAICompatProvider implements LLMProvider {
       if (j.error) throw reportedError(j.error, res);
       const msg = j.choices?.[0]?.message ?? {};
       finish = j.choices?.[0]?.finish_reason ?? undefined;
+      inputTokens = j.usage?.prompt_tokens || undefined;
       text = msg.content ?? '';
       reasoning = msg.reasoning ?? msg.reasoning_content ?? '';
       if (text) req.onText?.(text);
@@ -148,6 +173,8 @@ export class OpenAICompatProvider implements LLMProvider {
           continue;
         }
         if (j.error) throw reportedError(j.error, res);
+        // the last chunk, or every chunk with a running count
+        if (j.usage?.prompt_tokens) inputTokens = j.usage.prompt_tokens;
         if (j.choices?.[0]?.finish_reason) finish = j.choices[0].finish_reason;
         const delta = j.choices?.[0]?.delta;
         if (!delta) continue;
@@ -193,9 +220,9 @@ export class OpenAICompatProvider implements LLMProvider {
     // some local models write the call into the reply instead of returning tool_calls
     if (!toolCalls.length && req.tools?.length) {
       const found = textToolCalls(split.text, req.tools.map((t) => t.name));
-      return { text: found.text, thinking, toolCalls: found.calls.map((c) => ({ id: 'call_' + uid(), ...c })) };
+      return { text: found.text, thinking, toolCalls: found.calls.map((c) => ({ id: 'call_' + uid(), ...c })), inputTokens };
     }
-    return { text: split.text, thinking, toolCalls };
+    return { text: split.text, thinking, toolCalls, inputTokens };
   }
 }
 

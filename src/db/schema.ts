@@ -135,6 +135,10 @@ export interface Message {
   pose?: string;
   /** user message: sent while the assistant was working and slipped into that run */
   midRun?: boolean;
+  /** assistant message: size of the chat after this reply, in tokens. used = counted by the provider where it does, estimate = our own guess for the same */
+  context?: { used: number; estimate: number };
+  /** summary of older messages: the model reads this instead of everything before keepFrom (a createdAt) */
+  compact?: { keepFrom: number; request?: string; count: number; before?: number; after?: number };
   createdAt: number;
 }
 

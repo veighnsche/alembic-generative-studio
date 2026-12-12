@@ -4,6 +4,7 @@ import { Sparkles, Trash2 } from 'lucide-react';
 import { db, type Project } from '../../db/schema';
 import { useUI } from '../../store/ui';
 import { Composer } from './Composer';
+import { ContextMeter } from './ContextMeter';
 import { MessageView } from './MessageView';
 import { askConfirm } from '../../components/ConfirmDialog';
 
@@ -33,16 +34,19 @@ export function ChatPanel({ project }: { project: Project }) {
       <div className="flex items-center justify-between border-b border-line px-3 py-2">
         <span className="text-xs font-medium tracking-wide text-muted uppercase">Chat</span>
         {!!messages?.length && (
-          <button
-            className="btn-ghost text-xs text-muted"
-            disabled={busy}
-            onClick={async () => {
-              if (await askConfirm('Clear the chat history? Images stay in the gallery.', 'Clear')) await db.messages.where('projectId').equals(project.id).delete();
-            }}
-            title="Clear chat"
-          >
-            <Trash2 size={13} /> Clear
-          </button>
+          <div className="flex items-center gap-1">
+            <ContextMeter project={project} messages={messages} />
+            <button
+              className="btn-ghost text-xs text-muted"
+              disabled={busy}
+              onClick={async () => {
+                if (await askConfirm('Clear the chat history? Images stay in the gallery.', 'Clear')) await db.messages.where('projectId').equals(project.id).delete();
+              }}
+              title="Clear chat"
+            >
+              <Trash2 size={13} /> Clear
+            </button>
+          </div>
         )}
       </div>
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-3 py-3">

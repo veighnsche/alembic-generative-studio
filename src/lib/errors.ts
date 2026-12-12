@@ -14,6 +14,8 @@ export interface Described {
   message: string;
   /** what to try */
   hint?: string;
+  /** machine-readable cause */
+  code?: string;
 }
 
 /** The host a URL points at, readable ("ollama.example.net", "localhost:11434"). */
@@ -66,10 +68,11 @@ const KNOWN: { re: RegExp; only?: number[]; d: (m: RegExpMatchArray, host: strin
     }),
   },
   {
-    re: /context (length|window)|maximum context|too many tokens|prompt is too long|exceeds? the (model'?s? )?(context|maximum)|input is too long|n_ctx/i,
+    re: /context (length|window|size)|maximum context|reduce the length of the messages|too many tokens|prompt is too long|exceeds? the (model'?s? )?(context|maximum)|input is too long|n_ctx/i,
     d: () => ({
       message: 'This conversation has grown longer than the model can read at once.',
-      hint: 'Start a new chat (the images stay in the gallery), or pick a model with a larger context window.',
+      hint: 'Compact the chat (the context meter above the chat), clear it (the images stay in the gallery), or pick a model with a larger context window.',
+      code: 'too_long',
     }),
   },
   {
